@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.16](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.15...v6.1.16) (2026-11-30)
+
+
+### Dependencies
+
+* bump @types/node to 22.20.7 ([#37](https://github.com/FallDownTheSystem/sqlq/issues/37)) ([3aeeb63](https://github.com/FallDownTheSystem/sqlq/commit/3aeeb6391ad9a77254e2cf32dc496ef079ea3caa))
+
 ## [6.1.15](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.14...v6.1.15) (2026-11-27)
 
 
