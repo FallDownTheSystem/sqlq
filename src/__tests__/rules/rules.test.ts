@@ -78,9 +78,23 @@ describe('RuleSet', () => {
 		expect(tradeOnly.ruleFor(column('Reporting', 'dbo', 'T', 'C'))).toBeUndefined();
 	});
 
-	it('should refuse a column with anon rules of two kinds', () => {
-		const clash = new RuleSet(parseRules('[db: *]\nanon dbo.T.C name\nanon dbo.T.* code', 'r'));
-		expect(() => clash.ruleFor(column('X', 'dbo', 'T', 'C'))).toThrow('different kinds');
+	it('should give a column the anon kind of its most specific rule', () => {
+		const layered = new RuleSet(parseRules('[db: *]\nanon dbo.T.*PostalCode postal\nanon dbo.T.*Code code\nanon dbo.T.C name\nanon dbo.T.* code', 'r'));
+		expect(layered.ruleFor(column('X', 'dbo', 'T', 'CustomerPostalCode'))!.kind).toBe('postal');
+		expect(layered.ruleFor(column('X', 'dbo', 'T', 'CustomerCode'))!.kind).toBe('code');
+		expect(layered.ruleFor(column('X', 'dbo', 'T', 'C'))!.kind).toBe('name');
+	});
+
+	it('should refuse a column with equally specific anon rules of two kinds', () => {
+		const clash = new RuleSet(parseRules('[db: *]\nanon dbo.T.A* name\nanon dbo.T.*C code', 'r'));
+		expect(() => clash.ruleFor(column('X', 'dbo', 'T', 'AC'))).toThrow('different kinds');
+		expect(clash.rulesFor(column('X', 'dbo', 'T', 'AC'))).toHaveLength(2);
+	});
+
+	it('should refuse a derived anon rule that disagrees with the column rule', () => {
+		const mixed = new RuleSet(parseRules('[db: *]\nanon dbo.T.C name', 'r'));
+		mixed.addDerived(column('X', 'dbo', 'T', 'C'), { action: 'anon', kind: 'code', schema: 'dbo', object: 'V', column: 'C', source: 'v' });
+		expect(() => mixed.ruleFor(column('X', 'dbo', 'T', 'C'))).toThrow('different kinds');
 	});
 
 	it('should keep names with dots apart in its cache', () => {

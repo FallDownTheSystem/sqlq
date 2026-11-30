@@ -7,7 +7,7 @@ import type { QueryParam } from '../types.js';
 import { Anonymizer, isReversible } from './anon/kinds.js';
 import { deriveKey, loadMasterKey, type KeyStore } from './anon/keys.js';
 import { FakeMap, withMapLock } from './anon/map.js';
-import { lineage, parsePlan, type Plan, type PlanColumn } from './plan.js';
+import { lineage, parsePlan, type Lineage, type Plan, type PlanColumn } from './plan.js';
 import {
 	columnText,
 	describeRule,
@@ -424,12 +424,12 @@ export class Protection {
 			if (branches.length === 0) return;
 			const rows = await this.internal<ViewColumnRow>(connection, branches.join(' UNION ALL '), params);
 			for (const row of rows) {
-				const rule = this.rules.ruleFor({ database: row.database_name, schema: row.schema_name, object: row.view_name, column: row.column_name });
-				if (!rule || !row.source_table || !row.source_column) continue;
-				this.rules.addDerived(
-					this.columnName({ database: row.source_database, schema: row.source_schema, table: row.source_table, column: row.source_column }, row.database_name),
-					{ ...rule, source: `${rule.source}, through view ${row.database_name}.${row.schema_name}.${row.view_name}` },
-				);
+				if (!row.source_table || !row.source_column) continue;
+				const rules = this.rules.rulesFor({ database: row.database_name, schema: row.schema_name, object: row.view_name, column: row.column_name });
+				const base = this.columnName({ database: row.source_database, schema: row.source_schema, table: row.source_table, column: row.source_column }, row.database_name);
+				for (const rule of rules) {
+					this.rules.addDerived(base, { ...rule, source: `${rule.source}, through view ${row.database_name}.${row.schema_name}.${row.view_name}` });
+				}
 			}
 		})();
 		return this.viewRules;
@@ -602,47 +602,100 @@ export class Protection {
 				['Select the columns as rows and build the JSON or XML outside the query'],
 			);
 		}
-		const positional = plan.outputs !== undefined && plan.outputs.length === base.length;
+		const labels = base.map((column, i) => column.name ?? `column ${i + 1}`);
+		const sources = base.map((column, i) => [column, views[i]!]
+			.filter(source => source.source_table && source.source_column)
+			.map(source => this.columnName({
+				database: source.source_database,
+				schema: source.source_schema,
+				table: source.source_table!,
+				column: source.source_column!,
+			}, current)));
+		const unsourced = sources.flatMap((list, i) => (list.length === 0 ? [i] : []));
 
-		return base.map((column, i) => {
-			const label = column.name ?? `column ${i + 1}`;
-			const direct: Rule[] = [];
-			for (const source of [column, views[i]!]) {
-				if (!source.source_table || !source.source_column) continue;
-				const rule = this.rules.ruleFor(this.columnName({
-					database: source.source_database,
-					schema: source.source_schema,
-					table: source.source_table,
-					column: source.source_column,
-				}, current));
-				if (counts(rule)) direct.push(rule);
-			}
-			const hasSource = Boolean(column.source_table || views[i]!.source_table);
+		// The root output list of a plan is not in SELECT order (base columns come
+		// in table order, expressions in the order they were defined), so a plan
+		// output is never matched to a result column by its position.
+		const outputs = plan.outputs ?? [];
+		const traced = outputs.map(output => lineage(plan, output));
+		this.refuseComputed(traced, current, counts, base.length === 1 ? labels[0]! : undefined);
 
-			let untraceable = !positional;
-			if (positional) {
-				const traced = lineage(plan, plan.outputs![i]!);
-				for (const reference of traced.computed) {
-					const rule = this.ruleFor(reference, current);
-					if (counts(rule)) {
-						throw new ProtectionError(
-							`Refused: output column "${label}" is computed from ${this.columnLabel(reference, current)} (${describeRule(rule)}); only COUNT may use a protected column in an expression`,
-							['Select the column itself, or count it, or filter on it in WHERE'],
-						);
-					}
-				}
-				for (const reference of traced.direct) {
-					const rule = this.ruleFor(reference, current);
-					if (counts(rule)) direct.push(rule);
-				}
-				untraceable = traced.unknown;
-			}
-			if (untraceable && !hasSource && protectedReads) {
-				throw new ProtectionError(`Refused: the source of output column "${label}" cannot be traced while the query reads protected columns`);
-			}
-
-			return decide(label, direct);
+		const sourceTexts = new Set(sources.flat().map(columnText).map(text => text.toLowerCase()));
+		const passing = outputs.flatMap((output, j) => {
+			if (output.table !== undefined && sourceTexts.has(columnText(this.columnName(output, current)).toLowerCase())) return [];
+			const rules = traced[j]!.direct.map(reference => this.ruleFor(reference, current)).filter(counts);
+			return rules.length > 0 ? [rules] : [];
 		});
+		const unknown = plan.outputs === undefined || traced.some(entry => entry.unknown);
+		if (unknown && unsourced.length > 0 && protectedReads) {
+			throw new ProtectionError(`Refused: the source of output column "${labels[unsourced[0]!]}" cannot be traced while the query reads protected columns`);
+		}
+		// A protected plan output that no described column explains either is not
+		// returned (a sort key) or is one of the columns without a source; only a
+		// probe tells which.
+		const unsourcedRules = new Map<number, Rule[]>();
+		if (passing.length > 0) {
+			const probed = await Promise.all(unsourced.map(i => this.probeColumn(connection, query, labels, i, base[i]!.name, current, counts)));
+			unsourced.forEach((i, k) => unsourcedRules.set(i, probed[k]!));
+		}
+
+		return base.map((_, i) => decide(labels[i]!, [
+			...sources[i]!.map(source => this.rules.ruleFor(source)).filter(counts),
+			...(unsourcedRules.get(i) ?? []),
+		]));
+	}
+
+	/** A computed output over a protected column refuses wherever it is in the result. */
+	private refuseComputed(traced: Lineage[], current: string, counts: (rule: Rule | undefined) => rule is Rule, label: string | undefined): void {
+		for (const entry of traced) {
+			for (const reference of entry.computed) {
+				const rule = this.ruleFor(reference, current);
+				if (!counts(rule)) continue;
+				throw new ProtectionError(
+					`Refused: ${label ? `output column "${label}"` : 'an output column'} is computed from ${this.columnLabel(reference, current)} (${describeRule(rule)}); only COUNT may use a protected column in an expression`,
+					['Select the column itself, or count it, or filter on it in WHERE'],
+				);
+			}
+		}
+	}
+
+	/**
+	 * The rules of one result column that has no source in the result
+	 * description (a UNION column, or a column of a derived table built from
+	 * one). The query is compiled as a derived table that returns only this
+	 * column, so the probe plan has a single output and its lineage is exact.
+	 */
+	private async probeColumn(
+		connection: EngineConnection,
+		query: string,
+		labels: readonly string[],
+		index: number,
+		name: string | null,
+		current: string,
+		counts: (rule: Rule | undefined) => rule is Rule,
+	): Promise<Rule[]> {
+		const label = labels[index]!;
+		const untraceable = () => new ProtectionError(
+			`Refused: output column "${label}" may hold a protected column through a UNION or a derived table, and its source cannot be traced`,
+			['Give every output column a unique name', 'Or query each UNION branch on its own'],
+		);
+		const duplicate = labels.filter(other => other.toLowerCase() === label.toLowerCase()).length > 1;
+		const probe = name && !duplicate ? probeQuery(query, name) : undefined;
+		if (!probe) throw untraceable();
+
+		// A compile error of the probe is not shown: the probe is not the user's text, and it can hold translated values.
+		let plan: Plan;
+		try {
+			plan = parsePlan(await connection.showPlan(probe));
+		} catch (error) {
+			if (error instanceof ProtectionError) throw error;
+			throw untraceable();
+		}
+		if (plan.outputs?.length !== 1) throw untraceable();
+		const traced = lineage(plan, plan.outputs[0]!);
+		if (traced.unknown) throw untraceable();
+		this.refuseComputed([traced], current, counts, label);
+		return traced.direct.map(reference => this.ruleFor(reference, current)).filter(counts);
 	}
 
 	private async applyActions(rowSet: RowSet, actions: Action[], translated: readonly Translated[]): Promise<RowSet> {
@@ -748,6 +801,35 @@ function rebuild(tokens: readonly Token[], replacements: Map<number, string>): s
 }
 
 /** FOR JSON or FOR XML at any depth: a nested one builds its text from protected values just the same. */
+/**
+ * The query as a derived table that returns only the named column:
+ * `[WITH ...] SELECT [probe].[name] FROM (<select>) AS [probe]`. A CTE list
+ * stays in front, and a final ORDER BY (with OFFSET or OPTION after it) is
+ * cut, because a derived table may not have one; neither changes where a
+ * column's values come from. Undefined when the query has no such shape.
+ */
+export function probeQuery(query: string, column: string): string | undefined {
+	const tokens = tokenize(query.trim().replace(/;\s*$/, ''));
+	let depth = 0;
+	let main = -1;
+	let orderBy = -1;
+	const words = tokens.map((token, i) => ({ token, i })).filter(entry => entry.token.type !== 'space');
+	const startsWithCte = words[0]?.token.type === 'word' && words[0].token.text.toUpperCase() === 'WITH';
+	for (const [k, { token, i }] of words.entries()) {
+		if (token.text === '(') depth++;
+		if (token.text === ')') depth--;
+		if (depth !== 0 || token.type !== 'word') continue;
+		const word = token.text.toUpperCase();
+		if (word === 'SELECT' && main === -1) main = i;
+		if (word === 'ORDER' && words[k + 1]?.token.text.toUpperCase() === 'BY') orderBy = i;
+	}
+	if (main === -1 || (!startsWithCte && main !== words[0]!.i)) return undefined;
+	const end = orderBy > main ? orderBy : tokens.length;
+	const text = (from: number, to: number) => tokens.slice(from, to).map(token => token.text).join('');
+	const probe = quoteIdentifier('sqlq_probe');
+	return `${text(0, main)}SELECT ${probe}.${quoteIdentifier(column)} FROM (${text(main, end).trim()}) AS ${probe}`;
+}
+
 function hasForJsonOrXml(tokens: readonly Token[]): boolean {
 	const words = tokens.filter(token => token.type !== 'space');
 	return words.some((token, i) => token.type === 'word' && token.text.toUpperCase() === 'FOR'

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { Protection, type EngineConnection } from '../../rules/engine.js';
+import { probeQuery, Protection, type EngineConnection } from '../../rules/engine.js';
 import { parseRules, RuleSet } from '../../rules/rules.js';
 import { Anonymizer } from '../../rules/anon/kinds.js';
 import { FakeMap } from '../../rules/anon/map.js';
@@ -25,6 +25,17 @@ const REAL_GSRN = '643006966010184563';
 
 function fixture(name: string): string {
 	return readFileSync(join(process.cwd(), 'src', '__tests__', 'rules', 'plans', `${name}.xml`), 'utf-8');
+}
+
+/** A plan whose root is a Concatenation: each [union column, UsePlace column] pair is one output, in this order. */
+function concatPlan(outputs: Array<[string, string]>): string {
+	const base = (column: string) => `<ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="${column}" />`;
+	return `<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements>
+		<StmtSimple StatementType="SELECT"><QueryPlan><RelOp PhysicalOp="Concatenation" LogicalOp="Concatenation">
+			<OutputList>${outputs.map(([union]) => `<ColumnReference Column="${union}" />`).join('')}</OutputList>
+			<Concat><DefinedValues>${outputs.map(([union, column]) => `<DefinedValue><ColumnReference Column="${union}" />${base(column)}${base(column)}</DefinedValue>`).join('')}</DefinedValues></Concat>
+		</RelOp></QueryPlan></StmtSimple>
+	</Statements></Batch></BatchSequence></ShowPlanXML>`;
 }
 
 interface Described {
@@ -269,6 +280,57 @@ describe('plan fixtures', () => {
 		});
 		await expect(run(protection(), connection, 'SELECT LEFT(Phone, 4) AS prefix FROM dbo.ContactSearch'))
 			.rejects.toThrow(/computed from EnerityTrade_Prod\.dbo\.Contact\.PhoneNumber \(anon dbo\.ContactSearch\.Phone phone .*through view/);
+	});
+
+	it('a UNION column reordered by an outer SELECT: traces each column by its own probe, not by plan order', async () => {
+		// The plan lists Union1004 (i) before Union1005 (g), but the SELECT returns g first.
+		const plan = (query: string) => {
+			if (query.includes('[sqlq_probe].[g]')) return concatPlan([['Union1005', 'UsePlace_GSRN']]);
+			if (query.includes('[sqlq_probe].[i]')) return concatPlan([['Union1004', 'UsePlace_Id']]);
+			return concatPlan([['Union1004', 'UsePlace_Id'], ['Union1005', 'UsePlace_GSRN']]);
+		};
+		const { connection, plans } = mockConnection({ plan, describe: [{ name: 'g' }, { name: 'i' }], columns: ['g', 'i'], rows: [[REAL_GSRN, 7]] });
+		const result = await run(protection(), connection,
+			'SELECT g, i FROM (SELECT UsePlace_Id i, UsePlace_GSRN g FROM dbo.UsePlace UNION ALL SELECT UsePlace_Id, UsePlace_GSRN FROM dbo.UsePlace) u');
+		expect(result.rows[0]![0]).toMatch(/^643\d{15}$/);
+		expect(result.rows[0]![0]).not.toBe(REAL_GSRN);
+		expect(result.rows[0]![1]).toBe(7);
+		expect(plans.filter(text => text.includes('[sqlq_probe]'))).toHaveLength(2);
+	});
+
+	it('a UNION column whose probe does not compile: refuses', async () => {
+		const { connection } = mockConnection({
+			plan: (query: string) => {
+				if (query.includes('[sqlq_probe]')) throw new Error('The column was specified multiple times');
+				return concatPlan([['Union1004', 'UsePlace_Id'], ['Union1005', 'UsePlace_GSRN']]);
+			},
+			describe: [{ name: 'g' }, { name: 'i' }],
+			columns: ['g', 'i'],
+			rows: [[REAL_GSRN, 7]],
+		});
+		await expect(run(protection(), connection, 'SELECT UsePlace_GSRN g, UsePlace_Id i FROM dbo.UsePlace UNION ALL SELECT UsePlace_GSRN, UsePlace_Id FROM dbo.UsePlace'))
+			.rejects.toThrow('its source cannot be traced');
+	});
+
+	it('a view column with conflicting anon kinds refuses only the queries that use its base column', async () => {
+		const rules = `${RULES}anon  dbo.ClashView.Code* code\nanon  dbo.ClashView.*Name name\n`;
+		const views = [{
+			database_name: DB, schema_name: 'dbo', view_name: 'ClashView', column_name: 'CodeName',
+			source_database: DB, source_schema: 'dbo', source_table: 'Contact', source_column: 'PhoneNumber',
+		}];
+		const unrelated = mockConnection({
+			plan: 'alias',
+			describe: [{ name: 'g', source: ['UsePlace', 'UsePlace_GSRN'] }, { name: 'UsePlace_Id', source: ['UsePlace', 'UsePlace_Id'] }],
+			columns: ['g', 'UsePlace_Id'],
+			rows: [[REAL_GSRN, 7]],
+			views,
+		});
+		const result = await run(protection(rules), unrelated.connection, 'SELECT u.UsePlace_GSRN AS g, u.UsePlace_Id FROM dbo.UsePlace u');
+		expect(result.rows[0]![1]).toBe(7);
+
+		const using = mockConnection({ plan: 'view-left', describe: [{ name: 'prefix' }], views });
+		await expect(run(protection(rules), using.connection, 'SELECT LEFT(Phone, 4) AS prefix FROM dbo.ContactSearch'))
+			.rejects.toThrow('different kinds');
 	});
 });
 
@@ -606,5 +668,22 @@ describe('annotator', () => {
 	it('gives nothing when no rule can apply', async () => {
 		const { connection } = mockConnection({ plan: 'select-star', databases: ['ReportingDb'] });
 		expect(await protection().annotator(connection)).toBeUndefined();
+	});
+});
+
+describe('probeQuery', () => {
+	it('wraps the query as a derived table that returns one column', () => {
+		expect(probeQuery('SELECT TOP 5 a, b FROM t ORDER BY a', 'b'))
+			.toBe('SELECT [sqlq_probe].[b] FROM (SELECT TOP 5 a, b FROM t) AS [sqlq_probe]');
+	});
+
+	it('keeps a CTE list in front and an ORDER BY inside parentheses', () => {
+		expect(probeQuery('WITH c AS (SELECT 1 AS a) SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM c UNION ALL SELECT 2, 3 ORDER BY n;', 'n'))
+			.toBe('WITH c AS (SELECT 1 AS a) SELECT [sqlq_probe].[n] FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM c UNION ALL SELECT 2, 3) AS [sqlq_probe]');
+	});
+
+	it('quotes the column name and gives up on a query of another shape', () => {
+		expect(probeQuery('SELECT 1 AS [x]]y]', 'x]y')).toBe('SELECT [sqlq_probe].[x]]y] FROM (SELECT 1 AS [x]]y]) AS [sqlq_probe]');
+		expect(probeQuery('(SELECT 1 AS a)', 'a')).toBeUndefined();
 	});
 });

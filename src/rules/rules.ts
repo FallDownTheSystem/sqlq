@@ -200,38 +200,65 @@ export class RuleSet {
 
 	/**
 	 * The strongest rule for the column: block > hide > anon. Two anon rules of
-	 * different kinds cannot both be applied, so the column is treated as
-	 * unusable rather than picking one.
+	 * different kinds that are equally specific cannot both be applied, so the
+	 * column is treated as unusable rather than picking one.
 	 */
 	ruleFor(column: ColumnName): Rule | undefined {
 		const key = columnKey(column);
 		if (this.cache.has(key)) return this.cache.get(key);
-		const rule = this.strongest(column, key);
-		this.cache.set(key, rule);
-		return rule;
+		const top = this.rulesFor(column);
+		if (new Set(top.map(rule => rule.kind)).size > 1) {
+			throw new ProtectionError(
+				`Column ${columnText(column)} has anon rules of different kinds: ${top.map(describeRule).join('; ')}`,
+				['Give the column one anon kind in the rules files'],
+			);
+		}
+		this.cache.set(key, top[0]);
+		return top[0];
 	}
 
-	private strongest(column: ColumnName, key: string): Rule | undefined {
+	/**
+	 * The rules that decide the column, without the kind check of ruleFor: a
+	 * view column whose rules conflict passes them all to its base column, so
+	 * the conflict refuses only the queries that use that column.
+	 *
+	 * Among anon rules written for the column, the most specific pattern wins
+	 * (`*PostalCode postal` over `*Code code`), because a rules file names a
+	 * broad pattern first and its exceptions after. Rules derived from views
+	 * name other objects, so their patterns are not comparable and they must
+	 * agree with the winner.
+	 */
+	rulesFor(column: ColumnName): Rule[] {
 		const matching = this.rulesForDatabase(column.database)
 			.filter(rule => rule.matchSchema.test(column.schema)
 				&& rule.matchObject.test(column.object)
 				&& rule.matchColumn.test(column.column));
-		const all: Rule[] = [...matching, ...(this.derived.get(key) ?? [])];
-		if (all.length === 0) return undefined;
+		const derived = this.derived.get(columnKey(column)) ?? [];
+		const all: Rule[] = [...matching, ...derived];
+		if (all.length === 0) return [];
 
 		const strongest = Math.max(...all.map(rule => STRENGTH[rule.action]));
-		const top = all.filter(rule => STRENGTH[rule.action] === strongest);
-		if (top[0]!.action === 'anon') {
-			const kinds = new Set(top.map(rule => rule.kind));
-			if (kinds.size > 1) {
-				throw new ProtectionError(
-					`Column ${columnText(column)} has anon rules of different kinds: ${top.map(describeRule).join('; ')}`,
-					['Give the column one anon kind in the rules files'],
-				);
-			}
-		}
-		return top[0];
+		const top = (rules: Rule[]) => rules.filter(rule => STRENGTH[rule.action] === strongest);
+		if (strongest !== STRENGTH.anon) return top(all);
+		return [...mostSpecific(top(matching)), ...top(derived)];
 	}
+}
+
+/** Literal characters per part, column first: the part that names the data decides. */
+function specificity(rule: Rule): number[] {
+	return [rule.column, rule.object, rule.schema].map(part => part.replace(/[*?]/g, '').length);
+}
+
+function compareSpecificity(a: Rule, b: Rule): number {
+	const [x, y] = [specificity(a), specificity(b)];
+	const index = x.findIndex((value, i) => value !== y[i]);
+	return index === -1 ? 0 : x[index]! - y[index]!;
+}
+
+function mostSpecific(rules: Rule[]): Rule[] {
+	if (rules.length < 2) return rules;
+	const best = rules.reduce((a, b) => (compareSpecificity(b, a) > 0 ? b : a));
+	return rules.filter(rule => compareSpecificity(rule, best) === 0);
 }
 
 export function columnText(column: ColumnName): string {
