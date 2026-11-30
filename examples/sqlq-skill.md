@@ -81,6 +81,15 @@ Use this sequence. Do not write `INFORMATION_SCHEMA` or `sys.*` queries for info
 
 Use `--plain` for compact output with one line per item.
 
+## Data protection: `.sqlq-rules`
+
+When a `.sqlq-rules` file applies (`sqlq config` shows `rules=<files>`), `sqlq` hides, fakes or refuses protected columns before any row leaves the process.
+
+- `describe`, `find`, `indexes`, `fk` and `stats` label protected columns: `[anon:<kind>]` (consistent fakes in the format of the real value), `[hidden]` (left out of the output, usable in `WHERE`, `JOIN`, `ORDER BY`) and `[blocked]` (any use refuses the query, also through `SELECT *`).
+- Fakes are consistent across columns and queries, so joins and grouping work. Never present a fake as a real value. A fake written into `WHERE col = '<fake>'` or `IN (...)` is translated to the real value before the query runs.
+- Output computed from an `[anon]` or `[hidden]` column (`LEFT`, `CONCAT`, `MIN`, `MAX`, `STRING_AGG`, `CASE`, `FOR JSON`, `FOR XML`) is refused; `COUNT` is allowed. Calls to user functions are refused too, because the plan does not show what they read. Use a fake only in one comparison with its own anon column. A refusal is final: rewrite the query, do not work around it.
+- For real values a person needs, write them to a file: `sqlq query "..." --pi-out export.pi.csv` (name must contain `.pi.`; `.csv` or `.json`; a bare name goes to `~/pi-data`; `--force` overwrites). The output shows only the path, the row count and the column names. **Never read, open, print or summarise a `.pi.` file.**
+
 ## Commands
 
 Route based on $ARGUMENTS or determine intent from natural language.

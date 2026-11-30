@@ -66,7 +66,7 @@ export class TestConnectionTool extends BaseTool {
 					FROM (SELECT 'TRUE' as ENCRYPT_OPTION) as dummy
 				`;
 
-				const serverInfo = await this.executeQuery(serverQuery, undefined, database);
+				const serverInfo = await this.catalogQuery(serverQuery, [], database);
 				if (serverInfo.length > 0) {
 					const info = serverInfo[0];
 					result.serverInfo = {
@@ -87,21 +87,21 @@ export class TestConnectionTool extends BaseTool {
 			};
 
 			try {
-				await this.executeQuery('SELECT 1 as test', undefined, database);
+				await this.catalogQuery('SELECT 1 as test', [], database);
 				details.canExecuteQueries = true;
 			} catch {
 				// Query execution failed
 			}
 
 			try {
-				await this.executeQuery('SELECT TOP 1 name FROM sys.databases', undefined, database);
+				await this.catalogQuery('SELECT TOP 1 name FROM sys.databases', [], database);
 				details.hasSystemAccess = true;
 			} catch {
 				// System access failed
 			}
 
 			try {
-				const encQuery = await this.executeQuery("SELECT ENCRYPT_OPTION() as encryption_status", undefined, database);
+				const encQuery = await this.catalogQuery("SELECT ENCRYPT_OPTION() as encryption_status", [], database);
 				details.encryptionEnabled = encQuery.length > 0;
 			} catch {
 				// Encryption check failed

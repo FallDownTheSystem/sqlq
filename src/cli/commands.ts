@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import type { Command } from 'commander';
 import { readFileSync } from 'fs';
 import type { BaseTool } from '../tools/base.js';
 import type { ConnectionManager } from '../connection-manager.js';
@@ -18,8 +18,10 @@ import {
 	formatFind,
 	formatIndexes,
 	formatDefinition,
+	formatPiExport,
 } from './formatters.js';
 import { FIND_KINDS } from '../tools/find-objects.js';
+import { ExecuteQueryTool } from '../tools/execute-query.js';
 
 export interface CliContext {
 	tools: Map<string, BaseTool>;
@@ -47,18 +49,19 @@ async function runTool(
 		params.database = ctx.database;
 	}
 
+	await present(ctx, spinnerText, () => tool.execute(params), result => {
+		if (ctx.mode === 'json') outputJson(result);
+		else formatter(result, ctx.mode);
+	});
+}
+
+/** Runs the work under a spinner, renders its result, and reports a failure as a user error with exit code 1. */
+async function present<T>(ctx: CliContext, spinnerText: string, work: () => Promise<T>, render: (result: T) => void): Promise<void> {
 	const s = ctx.mode === 'rich' ? spinner(spinnerText).start() : null;
-
 	try {
-		const result = await tool.execute(params);
-
-		if (ctx.mode === 'json') {
-			s?.success();
-			outputJson(result);
-		} else {
-			s?.success();
-			formatter(result, ctx.mode);
-		}
+		const result = await work();
+		s?.success();
+		render(result);
 	} catch (error) {
 		const handled = ErrorHandler.handleSqlServerError(error);
 		const userError = ErrorHandler.formatErrorForUser(handled);
@@ -66,6 +69,28 @@ async function runTool(
 		outputError(userError, ctx.mode);
 		process.exitCode = 1;
 	}
+}
+
+/**
+ * Runs a query into a `.pi.` file. Only the summary reaches stdout or stderr:
+ * the rows go from the database to the file inside ExecuteQueryTool.exportRaw.
+ */
+export async function exportPi(
+	getContext: ContextGetter,
+	params: { query: string; path: string; force: boolean; limit?: number },
+): Promise<void> {
+	const ctx = getContext();
+	const tool = ctx.tools.get('execute_query');
+	if (!(tool instanceof ExecuteQueryTool)) {
+		throw new Error('Tool not found: execute_query');
+	}
+
+	await present(
+		ctx,
+		'Exporting query...',
+		() => tool.exportRaw({ ...params, ...(ctx.database ? { database: ctx.database } : {}) }),
+		result => formatPiExport(result, ctx.mode),
+	);
 }
 
 export function registerCommands(program: Command, getContext: ContextGetter): void {
@@ -166,7 +191,9 @@ export function registerCommands(program: Command, getContext: ContextGetter): v
 		.description('Execute a read-only SQL query')
 		.option('-l, --limit <n>', 'Maximum rows to return', parseInt)
 		.option('-f, --file <path>', 'Read SQL from file instead')
-		.action(async (sql: string | undefined, opts: { limit?: number; file?: string }) => {
+		.option('--pi-out <path>', 'Write the real values (no hide or anon) to a .pi.csv or .pi.json file and print only the path, row count and columns; a bare name goes to ~/pi-data')
+		.option('--force', 'With --pi-out: overwrite an existing file')
+		.action(async (sql: string | undefined, opts: { limit?: number; file?: string; piOut?: string; force?: boolean }) => {
 			let query: string;
 
 			if (opts.file) {
@@ -195,6 +222,17 @@ export function registerCommands(program: Command, getContext: ContextGetter): v
 					],
 				}, ctx.mode);
 				process.exitCode = 1;
+				return;
+			}
+
+			if (opts.force && !opts.piOut) {
+				outputError({ error: '--force only applies with --pi-out', code: 'VALIDATION_ERROR' }, getContext().mode);
+				process.exitCode = 1;
+				return;
+			}
+
+			if (opts.piOut) {
+				await exportPi(getContext, { query, path: opts.piOut, force: Boolean(opts.force), ...(opts.limit ? { limit: opts.limit } : {}) });
 				return;
 			}
 

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-16"?>
+<!-- SELECT LEFT(Phone, 4) AS prefix FROM dbo.ContactSearch: the view column Phone is Contact.PhoneNumber. -->
+<ShowPlanXML Version="1.564" Build="16.0.4135.4" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+  <BatchSequence>
+    <Batch>
+      <Statements>
+        <StmtSimple StatementText="SELECT TOP 1000 LEFT(Phone, 4) AS prefix FROM dbo.ContactSearch" StatementId="1" StatementType="SELECT">
+          <QueryPlan>
+            <RelOp NodeId="0" PhysicalOp="Compute Scalar" LogicalOp="Compute Scalar">
+              <OutputList>
+                <ColumnReference Column="Expr1001" />
+              </OutputList>
+              <ComputeScalar>
+                <DefinedValues>
+                  <DefinedValue>
+                    <ColumnReference Column="Expr1001" />
+                    <ScalarOperator ScalarString="substring([EnerityTrade_Prod].[dbo].[Contact].[PhoneNumber],(1),(4))">
+                      <Intrinsic FunctionName="substring">
+                        <ScalarOperator>
+                          <Identifier>
+                            <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[Contact]" Column="PhoneNumber" />
+                          </Identifier>
+                        </ScalarOperator>
+                        <ScalarOperator><Const ConstValue="(1)" /></ScalarOperator>
+                        <ScalarOperator><Const ConstValue="(4)" /></ScalarOperator>
+                      </Intrinsic>
+                    </ScalarOperator>
+                  </DefinedValue>
+                </DefinedValues>
+                <RelOp NodeId="1" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan">
+                  <OutputList>
+                    <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[Contact]" Column="PhoneNumber" />
+                  </OutputList>
+                  <IndexScan Ordered="false" ForcedIndex="false" NoExpandHint="false">
+                    <DefinedValues>
+                      <DefinedValue><ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[Contact]" Column="PhoneNumber" /></DefinedValue>
+                    </DefinedValues>
+                    <Object Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[Contact]" Index="[PK_Contact]" IndexKind="Clustered" />
+                  </IndexScan>
+                </RelOp>
+              </ComputeScalar>
+            </RelOp>
+          </QueryPlan>
+        </StmtSimple>
+      </Statements>
+    </Batch>
+  </BatchSequence>
+</ShowPlanXML>

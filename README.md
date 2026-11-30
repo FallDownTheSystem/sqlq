@@ -141,6 +141,7 @@ sqlq server-info            # Server version and edition (alias: info)
 sqlq test                   # Test your connection
 sqlq query "SELECT ..."     # Run a read-only query
 sqlq query -f query.sql     # Run SQL from a file
+sqlq query "..." --pi-out customers.pi.csv   # Write real values to a file (see Data protection)
 sqlq config                 # Show settings file locations and resolved connection config
 ```
 
@@ -207,17 +208,113 @@ sqlq -d mydb query -f reports/monthly.sql
 
 You can give a coding agent terminal-level SQL Server access by exposing `sqlq` through an [Agent Skill](https://agentskills.io). The repo includes a reference skill at [`examples/sqlq-skill.md`](examples/sqlq-skill.md) covering all commands, output modes, connection options, and error handling. Copy it into your project or global skills directory.
 
+## Data protection (`.sqlq-rules`)
+
+A rules file keeps personal data out of query results: `sqlq` hides, replaces or refuses protected columns before any row leaves the process. This is meant for agents that run `sqlq`, so that the real values never reach the model.
+
+### Rules files
+
+`sqlq` reads `.sqlq-rules` from the current directory and from the global folder (`%APPDATA%\sqlq\.sqlq-rules` on Windows, `~/.config/sqlq/.sqlq-rules` elsewhere). When both exist, both apply: a project file adds rules and cannot switch off the global ones. `sqlq config` lists the files it read.
+
+```ini
+# Every matching section applies; for one column, block > hide > anon.
+[db: EnerityTrade_*, Reporting?]
+anon  dbo.UsePlace.UsePlace_GSRN gsrn
+anon  dbo.Customer.*Name party
+hide  dbo.Customer.Notes
+block dbo.Setup.Setup_Value
+```
+
+- `[db: <pattern>, ...]` starts a section. `*` matches any characters and `?` one. A section applies to every column whose own database matches, also when a query reaches another database with a three-part name or through a view.
+- `<rule> <schema>.<object>.<column> [kind]`: the object and column parts also accept `*` and `?`. Names compare case-insensitively.
+- `#` starts a comment.
+
+| Rule | Effect |
+|---|---|
+| `anon <target> <kind>` | Replaces each value with a consistent fake. Fakes keep the format, and the same real value of the same kind gets the same fake in every column, table, database and query, so joins and grouping still work. |
+| `hide <target>` | Removes the column from the output, also from `SELECT *`. The query may still use it in `WHERE`, `JOIN` and `ORDER BY`. |
+| `block <target>` | Refuses any query that uses the column anywhere, also through `SELECT *`. Use it for credentials, where even a `WHERE ... LIKE 'a%'` filter would reveal the value. |
+
+### anon kinds
+
+| Kind | Fake |
+|---|---|
+| `code` | Same length and character classes (digits, upper- and lower-case letters stay in place); GUIDs stay GUIDs |
+| `gsrn` | 18 digits, same first 3 digits (643), valid GS1 check digit |
+| `hetu` | Henkilötunnus with a new, real birth date in the same century and a valid control character |
+| `ytunnus` | Y-tunnus with a valid check digit |
+| `phone` | Same country and operator prefix and the same separators, fake digits |
+| `postal` | First 2 digits kept, last 3 fake |
+| `ip` | Fake address in the same family (IPv4 or IPv6); a `/n` prefix length is kept |
+| `name` | Fake Finnish first and last name |
+| `company` | Fake company name with the same legal form (Oy, Oyj, Ab, Ky, Ry, Tmi, ...) |
+| `party` | `company` when the value has a legal form, otherwise `name` |
+| `email` | `<first>.<last>@example.invalid` |
+| `login` | Fake login in the same shape (UPN, `DOMAIN\user`, `first.last` or a plain name) |
+| `street` | Fake street name; the house number keeps its pattern with other digits and letters |
+| `city` | Fake Finnish municipality |
+| `geo` | A point in the same 10 km cell |
+| `text` | Free text with each henkilötunnus, email, phone number (Finnish formats), IBAN and GSRN replaced by the fake of its own kind; everything else stays, including names in prose |
+
+NULL and empty values stay as they are. Values are normalised before faking: trimmed, email and login lower-cased, henkilötunnus upper-cased, and phone numbers compared without spaces and dashes.
+
+The first seven kinds in the table are reversible: they use NIST FF1 format-preserving encryption with a 256-bit key that `sqlq` creates in the OS keychain (service `sqlq`, account `anon-key`) on first use. The other kinds pick from embedded word lists. When two real values draw the same fake, the later one draws again and then gets a number, so two real values never share a fake. Every dictionary fake is remembered in `anon-map.pi.bin` in the global folder, encrypted with the same key.
+
+Write fakes back into queries as you see them: a fake literal compared with `=`, `<>` or `IN (...)` to an anon column is translated to the real value before the query runs, so `WHERE UsePlace_GSRN = '<fake>'` finds the row. A literal anywhere else is never changed. A translated literal may only filter rows: the query is refused when the literal is also compared with a column that is not anon, when a translated number appears a second time in the query, or when a kept output column returns a translated value.
+
+A filter still tells something about the real values: `WHERE Email = '<guessed real address>'` shows by its row count whether the guess is right. Protect columns whose values can be guessed with `block` when that matters.
+
+### Computed output
+
+An output column computed from an anon or hide column cannot carry a fake, so the query is refused: `LEFT(x, 3)`, `CONCAT`, `MIN`, `MAX`, `STRING_AGG`, `CASE`, `FOR JSON` and `FOR XML`. `COUNT` and `COUNT_BIG` (also `COUNT(DISTINCT x)`) are allowed. `UNION` and `GROUP BY` of anon columns of one kind keep the fake.
+
+### Metadata
+
+`describe`, `find`, `indexes`, `fk` and `stats` label protected columns with `[anon:<kind>]`, `[hidden]` or `[blocked]`, so the rules are visible before a query is written. `definition` shows the SQL source as it is.
+
+### Raw values to a file (`--pi-out`)
+
+```bash
+sqlq query "SELECT * FROM dbo.Customer" --pi-out customers.pi.csv
+```
+
+`--pi-out` writes the real values, with no hide or anon, to a file whose name must contain `.pi.` (for example `customers.pi.csv` or `export.PI.json`). A bare file name goes to `~/pi-data` (`%USERPROFILE%\pi-data` on Windows); a path is used as given. `.csv` files are UTF-8 with a BOM and RFC 4180 quoting; `.json` files hold an array of objects. An existing file is only replaced with `--force`, and a failed write removes the partial file. `block` still applies.
+
+The terminal shows only the path, the row count and the column names, and no error message holds a row value. Agent hooks can then refuse every read of a `.pi.` file, so an agent can produce such a file for a person without ever seeing its content.
+
+### Fail closed
+
+When any database on the server matches a section, every query runs through the rules. A login without `VIEW ANY DATABASE` cannot see every database, so for it the rules always run. Anything that stops a check refuses the query instead of running it unchecked:
+
+- an error in either rules file (every query and every annotation is refused until it is fixed)
+- a query plan that cannot be compiled or read
+- a call to a user function that the plan does not inline, or to a multi-statement table function: their reads are not in the plan
+- a protected column passed to a built-in table function such as `STRING_SPLIT` or `OPENJSON`
+- the `DEBUG` environment variable, because the database driver then logs query text that holds translated values
+- a result the server cannot describe (temporary tables, table variables, dynamic results)
+- an output column whose source cannot be traced while the query reads protected columns
+- a keychain that cannot give the key, or a damaged map file
+- a value that cannot be faked (a date or binary value in an anon column)
+
+While rules apply, an error raised while the query runs is reduced to its error number, because SQL Server puts values into messages such as conversion errors. Once a literal has been translated, compile errors are reduced the same way.
+
+The rules need the plan and the result description of each query, so the login needs the `SHOWPLAN` permission in every database a query reads (`GRANT SHOWPLAN TO <user>`). Without it every query in a protected database is refused. A database that no section matches runs as before.
+
+Rules on views protect the base column the view reads, because query plans show base tables. A rule on a view column that the view computes (not a plain column of a table) protects only that column's direct output; prefer rules on base table columns.
+
 ## Security
 
 All queries go through multiple validation layers before reaching the database:
 
-- Only SELECT/WITH/SHOW/DESCRIBE/EXPLAIN statements are allowed
-- Dangerous keywords (INSERT, UPDATE, DELETE, DROP, EXEC, etc.) are blocked
+- Only SELECT/WITH/SHOW/DESCRIBE/EXPLAIN statements are allowed, one statement per query
+- Dangerous keywords (INSERT, UPDATE, DELETE, DROP, EXEC, SELECT ... INTO, OPENQUERY, etc.) and statements that change the session (SET, USE, DECLARE, BEGIN, WAITFOR, etc.) are blocked outside string literals
+- Linked-server (four-part) names are blocked, and so are the system objects that return query text or column values outside any table: `sys.dm_exec_*`, `sys.fn_*`, `sys.query_store_*`, `syscacheobjects`, `sys.dm_db_stats_histogram`, `sys.dm_fts_*` and `sys.dm_xe_*`
 - SQL injection patterns are detected and rejected
 - A TOP clause is automatically added to queries that don't have one
 - TLS encryption is on by default
+- [Data-protection rules](#data-protection-sqlq-rules) hide, fake or refuse protected columns
 
-The user account only needs `CONNECT` and `SELECT` permissions.
+The user account needs `CONNECT` and `SELECT` permissions, and `SHOWPLAN` when data-protection rules apply.
 
 ## Development
 
@@ -237,6 +334,8 @@ If you can't connect, check these things first:
 2. Make sure your encryption settings match the server (Azure needs `SQLSERVER_ENCRYPT=true`, `SQLSERVER_TRUST_CERT=false`)
 3. Confirm the user has `CONNECT` and `SELECT` permissions
 4. Test with SQL Server Management Studio or `sqlcmd` to rule out network issues
+
+If every query is refused with "the query plan is needed", the login lacks `SHOWPLAN` in a database the query reads, or the rules file has an error (`sqlq config` shows it).
 
 ## License
 

@@ -27,19 +27,29 @@ npm test               # Jest
 
 ### Tool System
 
-The original MCP server's "tools" remain as reusable query handlers under `src/tools/`. Each one extends `BaseTool` (`src/tools/base.ts`) which provides:
-- `executeQuery()` — validates via `QueryValidator`, sanitizes, adds TOP row limit, runs query
-- `executeSafeQuery()` — wraps `executeQuery` with lazy connection and error handling
+The original MCP server's "tools" remain as reusable query handlers under `src/tools/`. Each one extends `BaseTool` (`src/tools/base.ts`), which takes the `Protection` (data-protection rules) as a required constructor argument and provides:
+- `catalogQuery(query, params, database, { unlimited })` — for fixed catalog SQL written in this codebase only: validate via `QueryValidator`, sanitize, add the TOP row limit (unless `unlimited`), connect, run with bound parameters
+- `annotator()` — labels protected columns (`[anon:<kind>]`, `[hidden]`, `[blocked]`) for metadata output
+
+User SQL never goes through the catalog helpers: `ExecuteQueryTool` runs it through `Protection.run()` (`src/rules/engine.ts`), which is the only path whose rows pass the rules.
 
 Each tool implements four abstract methods: `getName()`, `getDescription()`, `getInputSchema()`, `execute()`. The CLI invokes them through `src/cli/commands.ts`, which maps Commander subcommands to tool invocations and renders results through formatters in `src/cli/formatters.ts`.
 
-To add a new command: create a tool in `src/tools/`, extend `BaseTool`, export from `src/tools/index.ts`, register it in `initializeTools()` in `src/index.ts`, then add a Commander subcommand in `src/cli/commands.ts`.
+To add a new command: create a tool in `src/tools/`, extend `BaseTool`, export from `src/tools/index.ts`, register it in `initializeTools()` in `src/index.ts`, then add a Commander subcommand in `src/cli/commands.ts`. A command that returns column metadata should label columns through `annotator()`.
+
+### Data-protection rules (`src/rules/`)
+
+- `rules.ts` — parses `.sqlq-rules` (cwd + global folder, always merged) into a `RuleSet`; `ruleFor()` picks block > hide > anon
+- `engine.ts` — `Protection`: for a query on a server where a section matches a database (or the login cannot see every database), translates fake literals (marker plan), compiles the query with SHOWPLAN (`plan.ts`, `xml.ts`) to refuse block columns, user functions and multi-statement batches and to trace computed output, reads `sys.dm_exec_describe_first_result_set` for output lineage, executes with `queryRows()` (array rows), then drops hidden and fakes anon columns. Every failure throws `ProtectionError` (fail closed)
+- `anon/` — `kinds.ts` (FF1 reversible kinds `ff1.ts`, dictionary kinds `words.ts`), `keys.ts` (master key in the keychain, account `anon-key`), `map.ts` (encrypted append-only fake→real map `anon-map.pi.bin`)
+- `pi-out.ts` — `--pi-out` writer for real values; rows never leave `ExecuteQueryTool.exportRaw()`
+- Tests: `src/__tests__/rules/`, with hand-written showplan fixtures in `plans/*.xml`. Never test against a real database
 
 ### Security Layers
 
-1. **QueryValidator** (`src/security.ts`) — Whitelist of allowed statement prefixes, blacklist of forbidden keywords (INSERT/UPDATE/DELETE/DROP/EXEC etc.), SQL injection pattern detection, query sanitization, automatic TOP clause injection
+1. **QueryValidator** (`src/security.ts`) — Whitelist of allowed statement prefixes, blacklist of forbidden keywords (INSERT/UPDATE/DELETE/DROP/EXEC/INTO/OPENQUERY etc.), token checks via `src/sql-tokens.ts` (one statement only, no four-part names, no value-bearing system objects such as `sys.dm_exec_*`, `sys.fn_*`, `sys.query_store_*`), keywords checked outside string literals, SQL injection pattern detection, query sanitization, automatic TOP clause injection
 2. **ParameterValidator** (`src/validation.ts`) — Zod schemas for identifiers (schema/table/column/database names), bracket-escaping via `escapeIdentifier()`, reserved word rejection
-3. **Error hierarchy** (`src/errors.ts`) — `SqlqError` base with typed subclasses (`ConnectionError`, `SecurityError`, `ValidationError`, `QueryError`, `TimeoutError`, `PermissionError`). `ErrorHandler` maps SQL Server error codes to these types with user-facing suggestions.
+3. **Error hierarchy** (`src/errors.ts`) — `SqlqError` base with typed subclasses (`ConnectionError`, `SecurityError`, `ValidationError`, `QueryError`, `TimeoutError`, `PermissionError`, `ProtectionError`). `ErrorHandler` maps SQL Server error codes to these types with user-facing suggestions.
 
 ### Output
 

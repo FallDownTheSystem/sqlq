@@ -1,5 +1,6 @@
 import { FindObjectsTool, toLikePattern } from '../../tools/find-objects.js';
 import { ConnectionManager } from '../../connection-manager.js';
+import { Protection } from '../../rules/engine.js';
 
 const mockQueryWithParams = jest.fn();
 const mockConnect = jest.fn().mockResolvedValue(undefined);
@@ -34,7 +35,7 @@ describe('FindObjectsTool', () => {
 		jest.clearAllMocks();
 		mockQueryWithParams.mockReset();
 		mockQueryWithParams.mockResolvedValue({ recordset: [] });
-		tool = new FindObjectsTool(new ConnectionManager({} as any));
+		tool = new FindObjectsTool(new ConnectionManager({} as any), Protection.none());
 	});
 
 	it('should search objects and columns in one limited union', async () => {
@@ -56,8 +57,8 @@ describe('FindObjectsTool', () => {
 			{ name: 'exact', value: 'portfolio' },
 		]);
 		expect(result).toEqual([
-			{ schema: 'rpt', object_name: 'PortfolioReport', object_type: 'view', column_name: null, data_type: null },
-			{ schema: 'dbo', object_name: 'Contract', object_type: 'table', column_name: 'PortfolioId', data_type: 'int' },
+			{ schema: 'rpt', object_name: 'PortfolioReport', object_type: 'view', column_name: null, data_type: null, protection: null },
+			{ schema: 'dbo', object_name: 'Contract', object_type: 'table', column_name: 'PortfolioId', data_type: 'int', protection: null },
 		]);
 	});
 

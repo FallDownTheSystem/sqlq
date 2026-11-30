@@ -65,6 +65,8 @@ export interface ColumnInfo {
   primary_key_ordinal: number | null;
   /** Referenced column as schema.table.column when the column is a foreign key. */
   references: string | null;
+  /** The data-protection rule on the column: [anon:<kind>], [hidden] or [blocked]. */
+  protection: string | null;
 }
 
 export interface ForeignKeyInfo {
@@ -75,6 +77,9 @@ export interface ForeignKeyInfo {
   referenced_table_schema: string;
   referenced_table_name: string;
   referenced_column_name: string;
+  /** Data-protection rules on the two columns, as in ColumnInfo.protection. */
+  protection: string | null;
+  referenced_protection: string | null;
 }
 
 export interface IndexInfo {
@@ -85,7 +90,7 @@ export interface IndexInfo {
   is_unique: boolean;
   is_primary_key: boolean;
   is_unique_constraint: boolean;
-  /** Key columns in key order; descending keys carry a " DESC" suffix. */
+  /** Key columns in key order; descending keys carry a " DESC" suffix and protected ones their rule label. */
   key_columns: string[];
   included_columns: string[];
   filter_definition: string | null;
@@ -112,6 +117,8 @@ export interface FindMatch {
   /** Set when the match is a column of the object rather than the object itself. */
   column_name: string | null;
   data_type: string | null;
+  /** The data-protection rule on a matched column, as in ColumnInfo.protection. */
+  protection: string | null;
 }
 
 export interface ViewInfo {
@@ -153,4 +160,6 @@ export interface TableStats {
   data_size_kb: number;
   index_size_kb: number;
   total_size_kb: number;
+  /** Protected columns of the table with their rules, e.g. "Email [anon:email], Notes [hidden]". */
+  protection: string | null;
 }
