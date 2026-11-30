@@ -38,6 +38,18 @@ function concatPlan(outputs: Array<[string, string]>): string {
 	</Statements></Batch></BatchSequence></ShowPlanXML>`;
 }
 
+const GSRN_SCALAR = `<ScalarOperator><Identifier><ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" /></Identifier></ScalarOperator>`;
+
+/** A plan whose one output is Expr1002, defined as the given scalar expression over UsePlace columns. */
+function computePlan(scalar: string): string {
+	return `<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements>
+		<StmtSimple StatementType="SELECT"><QueryPlan><RelOp PhysicalOp="Compute Scalar" LogicalOp="Compute Scalar">
+			<OutputList><ColumnReference Column="Expr1002" /></OutputList>
+			<ComputeScalar><DefinedValues><DefinedValue><ColumnReference Column="Expr1002" /><ScalarOperator>${scalar}</ScalarOperator></DefinedValue></DefinedValues></ComputeScalar>
+		</RelOp></QueryPlan></StmtSimple>
+	</Statements></Batch></BatchSequence></ShowPlanXML>`;
+}
+
 interface Described {
 	name: string;
 	/** [table, column] of the base column, from describe mode 1. */
@@ -207,16 +219,24 @@ describe('plan fixtures', () => {
 	});
 
 	it.each([
-		['LEFT(col,3)', 'left', 'SELECT LEFT(UsePlace_GSRN, 3) AS prefix FROM dbo.UsePlace', 'prefix'],
-		['MIN(col)', 'min', 'SELECT MIN(UsePlace_GSRN) AS lowest FROM dbo.UsePlace', 'lowest'],
-		['STRING_AGG', 'string-agg', "SELECT STRING_AGG(UsePlace_Name, ',') AS names FROM dbo.UsePlace", 'names'],
-	])('%s: refuses, naming the output column and the rule', async (_name, plan, query, column) => {
-		const { connection, executed } = mockConnection({ plan, describe: [{ name: column }] });
-		const error = await run(protection(), connection, query).catch(e => e);
-		expect(error).toBeInstanceOf(ProtectionError);
-		expect(error.message).toContain(`"${column}"`);
-		expect(error.message).toMatch(/anon dbo\.UsePlace\.UsePlace_(GSRN gsrn|Name party) \(test-rules:\d+\)/);
-		expect(executed).toEqual([]);
+		['LEFT(col,3)', 'left', 'SELECT LEFT(UsePlace_GSRN, 3) AS prefix FROM dbo.UsePlace', 'prefix', '643'],
+		['STRING_AGG', 'string-agg', "SELECT STRING_AGG(UsePlace_Name, ',') AS names FROM dbo.UsePlace", 'names', 'Esimerkki Oy,Matti Meikäläinen'],
+	])('%s: gives a consistent token for the computed value', async (_name, plan, query, column, real) => {
+		const first = mockConnection({ plan, describe: [{ name: column }], columns: [column], rows: [[real], [null]] });
+		const result = await run(protection(), first.connection, query);
+		expect(result.rows[0]![0]).toMatch(/^anon:[a-z2-9]{10}$/);
+		expect(result.rows[1]![0]).toBeNull();
+		const again = mockConnection({ plan, describe: [{ name: column }], columns: [column], rows: [[real]] });
+		expect((await run(protection(), again.connection, query)).rows[0]![0]).toBe(result.rows[0]![0]);
+	});
+
+	it('MIN(col): gives the fake of the value it picks', async () => {
+		const { connection } = mockConnection({ plan: 'min', describe: [{ name: 'lowest' }], columns: ['lowest'], rows: [[REAL_GSRN]] });
+		const result = await run(protection(), connection, 'SELECT MIN(UsePlace_GSRN) AS lowest FROM dbo.UsePlace');
+		const plain = mockConnection({ plan: 'alias', describe: [{ name: 'g', source: ['UsePlace', 'UsePlace_GSRN'] }, { name: 'UsePlace_Id', source: ['UsePlace', 'UsePlace_Id'] }], columns: ['g', 'UsePlace_Id'], rows: [[REAL_GSRN, 1]] });
+		const fake = (await run(protection(), plain.connection, 'SELECT u.UsePlace_GSRN AS g, u.UsePlace_Id FROM dbo.UsePlace u')).rows[0]![0];
+		expect(result.rows[0]![0]).toMatch(/^643\d{15}$/);
+		expect(result.rows[0]![0]).toBe(fake);
 	});
 
 	it('COUNT(DISTINCT col): allowed, the count passes through', async () => {
@@ -273,13 +293,45 @@ describe('plan fixtures', () => {
 		const { connection } = mockConnection({
 			plan: 'view-left',
 			describe: [{ name: 'prefix' }],
+			columns: ['prefix'],
+			rows: [['0401']],
 			views: [{
 				database_name: DB, schema_name: 'dbo', view_name: 'ContactSearch', column_name: 'Phone',
 				source_database: DB, source_schema: 'dbo', source_table: 'Contact', source_column: 'PhoneNumber',
 			}],
 		});
-		await expect(run(protection(), connection, 'SELECT LEFT(Phone, 4) AS prefix FROM dbo.ContactSearch'))
-			.rejects.toThrow(/computed from EnerityTrade_Prod\.dbo\.Contact\.PhoneNumber \(anon dbo\.ContactSearch\.Phone phone .*through view/);
+		const result = await run(protection(), connection, 'SELECT LEFT(Phone, 4) AS prefix FROM dbo.ContactSearch');
+		expect(result.rows[0]![0]).toMatch(/^anon:/);
+	});
+
+	it.each([
+		['LEN(col) stays real', `<Intrinsic FunctionName="len">${GSRN_SCALAR}</Intrinsic>`, [[18]], (v: unknown) => expect(v).toBe(18)],
+		['ISNULL(col, \'\') gets the fake', `<Intrinsic FunctionName="isnull">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="''" /></ScalarOperator></Intrinsic>`, [[REAL_GSRN]],
+			(v: unknown) => expect(v).toMatch(/^643\d{15}$/)],
+		['a CASE branch gets the fake, and so does its constant',
+			`<IF><Condition><ScalarOperator><Compare CompareOp="IS">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Compare></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'none'" /></ScalarOperator></Then><Else>${GSRN_SCALAR}</Else></IF>`,
+			[[REAL_GSRN], ['none']],
+			(v: unknown, rows: unknown[][]) => { expect(v).toMatch(/^643\d{15}$/); expect(rows[1]![0]).not.toBe('none'); }],
+		['a CASE that tests only IS NULL stays real',
+			`<IF><Condition><ScalarOperator><Compare CompareOp="IS NOT">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Compare></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'yes'" /></ScalarOperator></Then><Else><ScalarOperator><Const ConstValue="'no'" /></ScalarOperator></Else></IF>`,
+			[['yes']], (v: unknown) => expect(v).toBe('yes')],
+		['IS NOT DISTINCT FROM between two columns gives a token',
+			`<IF><Condition><ScalarOperator><Compare CompareOp="IS">${GSRN_SCALAR}${GSRN_SCALAR}</Compare></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'a'" /></ScalarOperator></Then><Else><ScalarOperator><Const ConstValue="'b'" /></ScalarOperator></Else></IF>`,
+			[['a']], (v: unknown) => expect(v).toMatch(/^anon:/)],
+		['a CASE that tests the value gives a token',
+			`<IF><Condition><ScalarOperator><Intrinsic FunctionName="like">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="'6%'" /></ScalarOperator></Intrinsic></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'a'" /></ScalarOperator></Then><Else><ScalarOperator><Const ConstValue="'b'" /></ScalarOperator></Else></IF>`,
+			[['a']], (v: unknown) => expect(v).toMatch(/^anon:/)],
+	])('%s', async (_name, scalar, rows, check) => {
+		const { connection } = mockConnection({ plan: () => computePlan(scalar), describe: [{ name: 'x' }], columns: ['x'], rows });
+		const result = await run(protection(), connection, 'SELECT x = <expression> FROM dbo.UsePlace');
+		check(result.rows[0]![0], result.rows);
+	});
+
+	it('a computed column over a hidden column: drops the column', async () => {
+		const rules = `${RULES}hide  dbo.UsePlace.UsePlace_GSRN\n`;
+		const { connection } = mockConnection({ plan: 'left', describe: [{ name: 'prefix' }], columns: ['prefix'], rows: [['643']] });
+		const result = await run(protection(rules), connection, 'SELECT LEFT(UsePlace_GSRN, 3) AS prefix FROM dbo.UsePlace');
+		expect(result).toEqual({ columns: [], rows: [[]] });
 	});
 
 	it('a UNION column reordered by an outer SELECT: traces each column by its own probe, not by plan order', async () => {
@@ -668,6 +720,56 @@ describe('annotator', () => {
 	it('gives nothing when no rule can apply', async () => {
 		const { connection } = mockConnection({ plan: 'select-star', databases: ['ReportingDb'] });
 		expect(await protection().annotator(connection)).toBeUndefined();
+	});
+});
+
+describe('allow list (default hide)', () => {
+	const ALLOW = `
+[db: EnerityTrade_*]
+default hide
+allow dbo.UsePlace.UsePlace_Id
+allow dbo.UsePlace.UsePlace_Name
+anon  dbo.UsePlace.UsePlace_Name party
+anon  dbo.UsePlace.UsePlace_GSRN gsrn
+allow dbo.UsePlaceView.Notes
+`;
+
+	it('keeps allowed columns, fakes anon columns even when allowed, and hides the rest', async () => {
+		const { connection } = mockConnection({
+			plan: 'select-star',
+			describe: [
+				{ name: 'UsePlace_Id', source: ['UsePlace', 'UsePlace_Id'] },
+				{ name: 'UsePlace_Name', source: ['UsePlace', 'UsePlace_Name'] },
+				{ name: 'UsePlace_GSRN', source: ['UsePlace', 'UsePlace_GSRN'] },
+				{ name: 'Notes', source: ['UsePlace', 'Notes'] },
+			],
+			columns: ['UsePlace_Id', 'UsePlace_Name', 'UsePlace_GSRN', 'Notes'],
+			rows: [[1, 'Esimerkki Oy', REAL_GSRN, 'SECRET-NOTE']],
+		});
+		const result = await run(protection(ALLOW), connection, 'SELECT * FROM dbo.UsePlace');
+		expect(result.columns).toEqual(['UsePlace_Id', 'UsePlace_Name', 'UsePlace_GSRN']);
+		expect(result.rows[0]![0]).toBe(1);
+		expect(result.rows[0]![1]).not.toBe('Esimerkki Oy');
+		expect(result.rows[0]![2]).toMatch(/^643\d{15}$/);
+		expect(JSON.stringify(result)).not.toContain('SECRET-NOTE');
+	});
+
+	it('shows an allowed view column although its base column is not listed', async () => {
+		const { connection } = mockConnection({
+			plan: 'view',
+			describe: [{ name: 'Notes', source: ['UsePlace', 'Notes'], view: ['UsePlaceView', 'Notes'] }],
+			columns: ['Notes'],
+			rows: [['visible']],
+		});
+		const result = await run(protection(ALLOW), connection, 'SELECT Notes FROM dbo.UsePlaceView');
+		expect(result.rows).toEqual([['visible']]);
+	});
+
+	it('drops a computed column over a column the list does not name', async () => {
+		const plan = () => computePlan(`<Intrinsic FunctionName="upper"><ScalarOperator><Identifier><ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="Notes" /></Identifier></ScalarOperator></Intrinsic>`);
+		const { connection } = mockConnection({ plan, describe: [{ name: 'x' }], columns: ['x'], rows: [['SECRET']] });
+		const result = await run(protection(ALLOW), connection, 'SELECT UPPER(Notes) AS x FROM dbo.UsePlace');
+		expect(JSON.stringify(result)).not.toContain('SECRET');
 	});
 });
 

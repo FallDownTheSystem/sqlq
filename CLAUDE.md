@@ -39,8 +39,9 @@ To add a new command: create a tool in `src/tools/`, extend `BaseTool`, export f
 
 ### Data-protection rules (`src/rules/`)
 
-- `rules.ts` — parses `.sqlq-rules` (cwd + global folder, always merged) into a `RuleSet`; `ruleFor()` picks block > hide > anon
-- `engine.ts` — `Protection`: for a query on a server where a section matches a database (or the login cannot see every database), translates fake literals (marker plan), compiles the query with SHOWPLAN (`plan.ts`, `xml.ts`) to refuse block columns, user functions and multi-statement batches and to trace computed output, reads `sys.dm_exec_describe_first_result_set` for output lineage, executes with `queryRows()` (array rows), then drops hidden and fakes anon columns. Every failure throws `ProtectionError` (fail closed)
+- `rules.ts` — parses `.sqlq-rules` (cwd + global folder, always merged) into a `RuleSet`; `ruleFor()` picks block > hide > anon (most specific anon pattern wins), then the hide of a `default hide` section for a column no `allow` names
+- `engine.ts` — `Protection`: for a query on a server where a section matches a database (or the login cannot see every database), translates fake literals (marker plan), compiles the query with SHOWPLAN (`plan.ts`, `xml.ts`) to refuse block columns, user functions and multi-statement batches, reads `sys.dm_exec_describe_first_result_set` for the source of plain output columns, traces every other output column by a probe compile of the query as a derived table returning only that column, executes with `queryRows()` (array rows), then drops hidden columns, fakes anon columns and gives tokens for values computed from anon columns. Every failure throws `ProtectionError` (fail closed)
+- A showplan's root OutputList is not in SELECT order (base columns in table order, expressions in definition order): never match result columns to plan outputs by position
 - `anon/` — `kinds.ts` (FF1 reversible kinds `ff1.ts`, dictionary kinds `words.ts`), `keys.ts` (master key in the keychain, account `anon-key`), `map.ts` (encrypted append-only fake→real map `anon-map.pi.bin`)
 - `pi-out.ts` — `--pi-out` writer for real values; rows never leave `ExecuteQueryTool.exportRaw()`
 - Tests: `src/__tests__/rules/`, with hand-written showplan fixtures in `plans/*.xml`. Never test against a real database

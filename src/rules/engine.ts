@@ -45,8 +45,14 @@ export interface RunOptions {
 	raw?: boolean;
 }
 
-/** `col` keeps the value, `drop` removes the column, `anon` replaces values with fakes. */
-type Action = { type: 'keep' } | { type: 'drop' } | { type: 'anon'; kind: AnonKind; rule: Rule };
+/** `keep` keeps the value, `drop` removes the column, `anon` replaces values with fakes, `token` with tokens. */
+type Action = { type: 'keep' } | { type: 'drop' } | { type: 'token' } | { type: 'anon'; kind: AnonKind; rule: Rule };
+
+/** The protecting rules of the columns whose values reach an output column unchanged, and of those it is computed from. */
+interface Reach {
+	direct: Rule[];
+	computed: Rule[];
+}
 
 interface DescribedColumn {
 	mode: number;
@@ -571,10 +577,9 @@ export class Protection {
 	}
 
 	/**
-	 * Decides for each output column whether it is kept, dropped (hide) or
-	 * faked (anon). The source of a plain column comes from the server's result
-	 * description; a computed column is traced through the plan, and a
-	 * computation over a protected column is refused, except COUNT.
+	 * Decides for each output column whether it is kept, dropped, faked or
+	 * replaced with tokens. The source of a plain column comes from the
+	 * server's result description; any other column is traced through the plan.
 	 */
 	private async outputActions(connection: EngineConnection, query: string, plan: Plan, current: string, scrubber: Scrubber, raw: boolean): Promise<Action[]> {
 		// A raw export keeps hidden and anon values, so only block rules count there.
@@ -612,72 +617,63 @@ export class Protection {
 				column: source.source_column!,
 			}, current)));
 		const unsourced = sources.flatMap((list, i) => (list.length === 0 ? [i] : []));
+		const reach = (traced: Lineage): Reach => ({
+			direct: traced.direct.map(reference => this.ruleFor(reference, current)).filter(counts),
+			computed: traced.computed.map(reference => this.ruleFor(reference, current)).filter(counts),
+		});
 
 		// The root output list of a plan is not in SELECT order (base columns come
 		// in table order, expressions in the order they were defined), so a plan
 		// output is never matched to a result column by its position.
 		const outputs = plan.outputs ?? [];
 		const traced = outputs.map(output => lineage(plan, output));
-		this.refuseComputed(traced, current, counts, base.length === 1 ? labels[0]! : undefined);
-
 		const sourceTexts = new Set(sources.flat().map(columnText).map(text => text.toLowerCase()));
 		const passing = outputs.flatMap((output, j) => {
 			if (output.table !== undefined && sourceTexts.has(columnText(this.columnName(output, current)).toLowerCase())) return [];
-			const rules = traced[j]!.direct.map(reference => this.ruleFor(reference, current)).filter(counts);
-			return rules.length > 0 ? [rules] : [];
+			const found = reach(traced[j]!);
+			return found.direct.length + found.computed.length > 0 ? [{ output, found }] : [];
 		});
 		const unknown = plan.outputs === undefined || traced.some(entry => entry.unknown);
 		if (unknown && unsourced.length > 0 && protectedReads) {
 			throw new ProtectionError(`Refused: the source of output column "${labels[unsourced[0]!]}" cannot be traced while the query reads protected columns`);
 		}
-		// A protected plan output that no described column explains either is not
-		// returned (a sort key) or is one of the columns without a source; only a
-		// probe tells which.
-		const unsourcedRules = new Map<number, Rule[]>();
-		if (passing.length > 0) {
-			const probed = await Promise.all(unsourced.map(i => this.probeColumn(connection, query, labels, i, base[i]!.name, current, counts)));
-			unsourced.forEach((i, k) => unsourcedRules.set(i, probed[k]!));
+
+		// A protected plan output that no described column explains is either not
+		// returned (a sort key) or one of the columns without a source. With one
+		// such column, every protected expression is its; otherwise a probe per
+		// column tells which.
+		const unsourcedReach = new Map<number, Reach>();
+		if (passing.length > 0 && unsourced.length === 1 && passing.every(entry => entry.output.table === undefined)) {
+			unsourcedReach.set(unsourced[0]!, {
+				direct: passing.flatMap(entry => entry.found.direct),
+				computed: passing.flatMap(entry => entry.found.computed),
+			});
+		} else if (passing.length > 0) {
+			const probed = await Promise.all(unsourced.map(i => this.probeColumn(connection, query, labels, i, base[i]!.name)));
+			unsourced.forEach((i, k) => unsourcedReach.set(i, reach(probed[k]!)));
 		}
 
-		return base.map((_, i) => decide(labels[i]!, [
-			...sources[i]!.map(source => this.rules.ruleFor(source)).filter(counts),
-			...(unsourcedRules.get(i) ?? []),
-		]));
-	}
-
-	/** A computed output over a protected column refuses wherever it is in the result. */
-	private refuseComputed(traced: Lineage[], current: string, counts: (rule: Rule | undefined) => rule is Rule, label: string | undefined): void {
-		for (const entry of traced) {
-			for (const reference of entry.computed) {
-				const rule = this.ruleFor(reference, current);
-				if (!counts(rule)) continue;
-				throw new ProtectionError(
-					`Refused: ${label ? `output column "${label}"` : 'an output column'} is computed from ${this.columnLabel(reference, current)} (${describeRule(rule)}); only COUNT may use a protected column in an expression`,
-					['Select the column itself, or count it, or filter on it in WHERE'],
-				);
-			}
-		}
+		return base.map((_, i) => {
+			// An allowed view column shows its value although its base column is not listed.
+			const allowed = sources[i]!.some(source => this.rules.isAllowed(source));
+			const described = sources[i]!.map(source => this.rules.ruleFor(source)).filter(counts).filter(rule => !(allowed && rule.isDefault));
+			const found = unsourcedReach.get(i);
+			return decide(labels[i]!, { direct: [...described, ...(found?.direct ?? [])], computed: found?.computed ?? [] });
+		});
 	}
 
 	/**
-	 * The rules of one result column that has no source in the result
-	 * description (a UNION column, or a column of a derived table built from
-	 * one). The query is compiled as a derived table that returns only this
-	 * column, so the probe plan has a single output and its lineage is exact.
+	 * The lineage of one result column that has no source in the result
+	 * description (an expression, a UNION column, or a column of a derived
+	 * table built from one). The query is compiled as a derived table that
+	 * returns only this column, so the probe plan has a single output and its
+	 * lineage is exact.
 	 */
-	private async probeColumn(
-		connection: EngineConnection,
-		query: string,
-		labels: readonly string[],
-		index: number,
-		name: string | null,
-		current: string,
-		counts: (rule: Rule | undefined) => rule is Rule,
-	): Promise<Rule[]> {
+	private async probeColumn(connection: EngineConnection, query: string, labels: readonly string[], index: number, name: string | null): Promise<Lineage> {
 		const label = labels[index]!;
 		const untraceable = () => new ProtectionError(
-			`Refused: output column "${label}" may hold a protected column through a UNION or a derived table, and its source cannot be traced`,
-			['Give every output column a unique name', 'Or query each UNION branch on its own'],
+			`Refused: output column "${label}" may be built from a protected column, and its source cannot be traced`,
+			['Give every computed output column a unique name (AS name)', 'Or query each UNION branch on its own'],
 		);
 		const duplicate = labels.filter(other => other.toLowerCase() === label.toLowerCase()).length > 1;
 		const probe = name && !duplicate ? probeQuery(query, name) : undefined;
@@ -694,8 +690,7 @@ export class Protection {
 		if (plan.outputs?.length !== 1) throw untraceable();
 		const traced = lineage(plan, plan.outputs[0]!);
 		if (traced.unknown) throw untraceable();
-		this.refuseComputed([traced], current, counts, label);
-		return traced.direct.map(reference => this.ruleFor(reference, current)).filter(counts);
+		return traced;
 	}
 
 	private async applyActions(rowSet: RowSet, actions: Action[], translated: readonly Translated[]): Promise<RowSet> {
@@ -703,20 +698,21 @@ export class Protection {
 		const columns = kept.map(entry => rowSet.columns[entry.i]!);
 		checkTranslatedOutput(rowSet, kept.filter(entry => entry.action.type === 'keep').map(entry => entry.i), translated);
 		const anonymised = kept.filter(entry => entry.action.type === 'anon');
-		if (anonymised.length === 0) {
+		if (!kept.some(entry => entry.action.type === 'anon' || entry.action.type === 'token')) {
 			return { columns, rows: rowSet.rows.map(row => kept.map(entry => row[entry.i])) };
 		}
 
 		const { anon, map } = await this.loadAnonymizer();
 		const transform = () => rowSet.rows.map(row => kept.map(entry => {
 			const value = row[entry.i];
-			if (entry.action.type !== 'anon') return value;
+			const action = entry.action;
+			if (action.type === 'token') return anon.token(value);
+			if (action.type !== 'anon') return value;
 			try {
-				return anon.fake(entry.action.kind, value);
-			} catch (error) {
-				throw new ProtectionError(
-					`Refused: column "${rowSet.columns[entry.i]}" (${describeRule(entry.action.rule)}) cannot be anonymised: ${error instanceof Error ? error.message : String(error)}`,
-				);
+				return anon.fake(action.kind, value);
+			} catch {
+				// A value the kind cannot fake (a malformed GSRN, a constant from a CASE branch) still must not show.
+				return anon.token(value);
 			}
 		}));
 		const needsMap = anonymised.some(entry => entry.action.type === 'anon' && !isReversible(entry.action.kind));
@@ -749,21 +745,23 @@ function checkTranslatedOutput(rowSet: RowSet, keptColumns: readonly number[], t
 	}
 }
 
-/** hide beats anon; a block reached only through a view's description refuses. */
-function decide(label: string, rules: Rule[]): Action {
+/**
+ * What becomes of one output column, from the rules of the columns it is made
+ * of. Hidden data anywhere in it drops it, and a block reached only through a
+ * view's description refuses. Values of one anon kind that pass through
+ * (MIN, ISNULL, a CASE branch) get that kind's fake; anything else built from
+ * anon columns gets a token.
+ */
+function decide(label: string, reach: Reach): Action {
+	const rules = [...reach.direct, ...reach.computed];
 	if (rules.length === 0) return { type: 'keep' };
 	const block = rules.find(rule => rule.action === 'block');
 	if (block) {
 		throw new ProtectionError(`Refused: output column "${label}" comes from a column the rule ${describeRule(block)} blocks`);
 	}
 	if (rules.some(rule => rule.action === 'hide')) return { type: 'drop' };
-	const kinds = new Set(rules.map(rule => rule.kind));
-	if (kinds.size > 1) {
-		throw new ProtectionError(
-			`Refused: output column "${label}" combines anon columns of different kinds (${[...kinds].join(', ')}), so no single fake fits`,
-		);
-	}
-	return { type: 'anon', kind: rules[0]!.kind!, rule: rules[0]! };
+	if (reach.computed.length > 0 || new Set(reach.direct.map(rule => rule.kind)).size > 1) return { type: 'token' };
+	return { type: 'anon', kind: reach.direct[0]!.kind!, rule: reach.direct[0]! };
 }
 
 function significant(tokens: readonly Token[], index: number, step: 1 | -1): number {

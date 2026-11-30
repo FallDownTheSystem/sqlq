@@ -23,6 +23,8 @@ const YTUNNUS_WEIGHTS = [7, 9, 10, 5, 8, 4, 2];
 const IPV4 = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})(\/\d{1,2})?$/;
 const COMPANY_FORM = new RegExp(`(^|[\\s,.])(${COMPANY_FORMS.join('|')})(\\.?)($|[\\s,])`, 'i');
 const DAY_MS = 86_400_000;
+/** 32 symbols, so a byte modulo the length has no bias; no 0/o or 1/l to confuse. */
+const TOKEN_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
 
 /** The reversible kinds: each fake decrypts back to its real value with the key alone. */
 const REVERSIBLE_KINDS = ['code', 'gsrn', 'hetu', 'ytunnus', 'phone', 'postal', 'ip'] as const satisfies readonly AnonKind[];
@@ -202,6 +204,23 @@ export class Anonymizer {
 			case 'text': return this.text(value);
 			default: return this.reversible(kind, value, false);
 		}
+	}
+
+	/**
+	 * A stand-in for a value computed from protected columns (LEFT, CONCAT,
+	 * SUM), where no fake of the column's kind fits. The same value always gives
+	 * the same token, so grouping and comparing still work, and the key keeps
+	 * the value from being read back. NULL stays NULL.
+	 */
+	token(value: unknown): unknown {
+		if (value === null || value === undefined) return value;
+		const text = value instanceof Date ? value.toISOString()
+			: Buffer.isBuffer(value) ? `0x${value.toString('hex')}`
+			: String(value);
+		const digest = hmac(this.key('token'), text);
+		let out = '';
+		for (let i = 0; i < 10; i++) out += TOKEN_ALPHABET[digest[i]! % TOKEN_ALPHABET.length];
+		return `anon:${out}`;
 	}
 
 	/**

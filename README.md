@@ -217,23 +217,35 @@ A rules file keeps personal data out of query results: `sqlq` hides, replaces or
 `sqlq` reads `.sqlq-rules` from the current directory and from the global folder (`%APPDATA%\sqlq\.sqlq-rules` on Windows, `~/.config/sqlq/.sqlq-rules` elsewhere). When both exist, both apply: a project file adds rules and cannot switch off the global ones. `sqlq config` lists the files it read.
 
 ```ini
-# Every matching section applies; for one column, block > hide > anon.
+# Every matching section applies; for one column, block > hide > anon > allow.
 [db: EnerityTrade_*, Reporting?]
 anon  dbo.UsePlace.UsePlace_GSRN gsrn
 anon  dbo.Customer.*Name party
 hide  dbo.Customer.Notes
 block dbo.Setup.Setup_Value
+
+# An allow list: columns that no rule names are hidden.
+[db: Billing]
+default hide
+allow dbo.Invoice.*
+anon  dbo.Invoice.CustomerName party
 ```
 
 - `[db: <pattern>, ...]` starts a section. `*` matches any characters and `?` one. A section applies to every column whose own database matches, also when a query reaches another database with a three-part name or through a view.
 - `<rule> <schema>.<object>.<column> [kind]`: the object and column parts also accept `*` and `?`. Names compare case-insensitively.
+- `default hide` makes the section an allow list: a column that no rule names is hidden. Without it (or with `default keep`), a column that no rule names is shown, so the section is a block list. When several sections match a database, one `default hide` is enough.
 - `#` starts a comment.
 
 | Rule | Effect |
 |---|---|
+| `allow <target>` | Shows the column as it is in a `default hide` section. It never weakens another rule: `allow dbo.Invoice.*` with `anon dbo.Invoice.CustomerName party` fakes the name. |
 | `anon <target> <kind>` | Replaces each value with a consistent fake. Fakes keep the format, and the same real value of the same kind gets the same fake in every column, table, database and query, so joins and grouping still work. |
 | `hide <target>` | Removes the column from the output, also from `SELECT *`. The query may still use it in `WHERE`, `JOIN` and `ORDER BY`. |
 | `block <target>` | Refuses any query that uses the column anywhere, also through `SELECT *`. Use it for credentials, where even a `WHERE ... LIKE 'a%'` filter would reveal the value. |
+
+When anon rules of different kinds match one column, the most specific pattern wins (the one with the most characters other than `*` and `?`, counted in the column part first): `anon dbo.T.*PostalCode postal` beats `anon dbo.T.*Code code`. Two equally specific anon rules of different kinds refuse the queries that use the column.
+
+In a `default hide` section, `allow` on a view column shows that column although the base column is not listed. A computed value over the base column (`UPPER(x)`) is still hidden; allow the base column for that. The `sys` and `INFORMATION_SCHEMA` catalog views are never hidden by `default hide`.
 
 ### anon kinds
 
@@ -266,11 +278,22 @@ A filter still tells something about the real values: `WHERE Email = '<guessed r
 
 ### Computed output
 
-An output column computed from an anon or hide column cannot carry a fake, so the query is refused: `LEFT(x, 3)`, `CONCAT`, `MIN`, `MAX`, `STRING_AGG`, `CASE`, `FOR JSON` and `FOR XML`. `COUNT` and `COUNT_BIG` (also `COUNT(DISTINCT x)`) are allowed. `UNION` and `GROUP BY` of anon columns of one kind keep the fake.
+The query runs on the real values, and each output column is replaced by what it is made of:
+
+| Output column | Result |
+|---|---|
+| uses a hidden column anywhere (also through `default hide`) | the column is removed |
+| passes the values of one anon kind through: the column itself, `UNION`, `GROUP BY`, `MIN`, `MAX`, `ISNULL`, `COALESCE`, a `CASE` branch | the fake of that kind, the same fake as for the column itself |
+| is computed from anon columns: `LEFT`, `CONCAT`, `SUM`, `STRING_AGG`, a `CASE` whose condition tests the value, or values of different kinds | a token such as `anon:hhpwgnm4xz` |
+| uses protected columns only in `COUNT`, `COUNT_BIG`, `LEN`, `DATALENGTH`, `IS NULL` or `IS NOT NULL` | the real result |
+
+A token is a keyed hash: the same value always gives the same token, so `GROUP BY LEFT(gsrn, 5)` still groups correctly, but the value cannot be read from it, and a token in a query is not translated back. A value that the column's kind cannot fake also gets a token. `FOR JSON` and `FOR XML` over protected columns are refused, because a fake cannot be put inside the document.
+
+A result column that the server cannot trace to a table column (an expression, a `UNION` column) is traced by compiling the query once more as a derived table that returns only that column. Give such columns unique names (`AS name`); a column that cannot be traced this way refuses the query.
 
 ### Metadata
 
-`describe`, `find`, `indexes`, `fk` and `stats` label protected columns with `[anon:<kind>]`, `[hidden]` or `[blocked]`, so the rules are visible before a query is written. `definition` shows the SQL source as it is.
+`describe`, `find`, `indexes`, `fk` and `stats` label protected columns with `[anon:<kind>]`, `[hidden]` (also for a column that `default hide` hides) or `[blocked]`, so the rules are visible before a query is written. `definition` shows the SQL source as it is.
 
 ### Raw values to a file (`--pi-out`)
 
@@ -294,7 +317,6 @@ When any database on the server matches a section, every query runs through the 
 - a result the server cannot describe (temporary tables, table variables, dynamic results)
 - an output column whose source cannot be traced while the query reads protected columns
 - a keychain that cannot give the key, or a damaged map file
-- a value that cannot be faked (a date or binary value in an anon column)
 
 While rules apply, an error raised while the query runs is reduced to its error number, because SQL Server puts values into messages such as conversion errors. Once a literal has been translated, compile errors are reduced the same way.
 

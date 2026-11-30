@@ -37,7 +37,11 @@ export interface TableFunction {
 
 /** How an output column depends on base columns. */
 export interface Lineage {
-	/** Base columns whose values reach the output unchanged (directly, through UNION, GROUP BY or an implicit conversion). */
+	/**
+	 * Base columns whose own values reach the output: directly, through UNION,
+	 * GROUP BY, an implicit conversion, MIN, MAX, ISNULL, or a CASE branch
+	 * (COALESCE compiles to one).
+	 */
 	direct: PlanColumn[];
 	/** Base columns that a function, operator or aggregate reads to compute the output. */
 	computed: PlanColumn[];
@@ -45,7 +49,31 @@ export interface Lineage {
 	unknown: boolean;
 }
 
+/** Aggregates whose result says nothing about the values they read. */
 const COUNTING_AGGREGATES = new Set(['COUNT', 'COUNT_BIG', 'COUNTSTAR']);
+/** Aggregates that return one of the values they read. */
+const PICKING_AGGREGATES = new Set(['ANY', 'MIN', 'MAX']);
+/** Built-in functions that return only a length. */
+const LENGTH_FUNCTIONS = new Set(['len', 'datalength']);
+/** True for a part of an expression whose result reveals nothing of the column values inside it but their presence or length. */
+function revealsNothing(element: XmlElement): boolean {
+	if (element.name === 'Aggregate') return COUNTING_AGGREGATES.has((element.attrs.AggType ?? '').toUpperCase());
+	if (element.name === 'Intrinsic') return LENGTH_FUNCTIONS.has((element.attrs.FunctionName ?? '').toLowerCase());
+	return isNullTest(element);
+}
+
+/**
+ * `x IS NULL` and `x IS NOT NULL` compile to Compare IS / IS NOT against a NULL
+ * constant. The same operators without a NULL constant are IS [NOT] DISTINCT
+ * FROM, which compares values and so is not a null test.
+ */
+function isNullTest(element: XmlElement): boolean {
+	if (element.name !== 'Compare' || !['IS', 'IS NOT'].includes((element.attrs.CompareOp ?? '').toUpperCase())) return false;
+	return children(element, 'ScalarOperator').some(operand => {
+		const inner = scalarInner(operand);
+		return inner?.name === 'Const' && (inner.attrs.ConstValue ?? '').toUpperCase() === 'NULL';
+	});
+}
 
 function unbracket(value: string | undefined): string | undefined {
 	if (value === undefined) return undefined;
@@ -190,8 +218,8 @@ function comparisons(root: XmlElement, parameters: Map<string, string>): Compari
  * Follows an output column back through the plan's defined values to the
  * base columns it is made of, and tells apart values that pass through
  * unchanged from values a function or aggregate computes from them.
- * COUNT and COUNT_BIG reveal nothing about the values they count, so their
- * input is not part of the lineage.
+ * COUNT, LEN, DATALENGTH and IS NULL reveal nothing about the values they
+ * read, so their input is not part of the lineage.
  */
 export function lineage(plan: Plan, column: PlanColumn): Lineage {
 	const result: Lineage = { direct: [], computed: [], unknown: false };
@@ -203,6 +231,7 @@ export function lineage(plan: Plan, column: PlanColumn): Lineage {
 			result.unknown = true;
 			return;
 		}
+		if (revealsNothing(inner)) return;
 		switch (inner.name) {
 			case 'Identifier': {
 				const reference = child(inner, 'ColumnReference');
@@ -218,22 +247,36 @@ export function lineage(plan: Plan, column: PlanColumn): Lineage {
 					return;
 				}
 				break;
-			case 'Aggregate': {
-				const type = (inner.attrs.AggType ?? '').toUpperCase();
-				if (COUNTING_AGGREGATES.has(type)) return;
-				if (type === 'ANY') {
+			case 'Aggregate':
+				if (PICKING_AGGREGATES.has((inner.attrs.AggType ?? '').toUpperCase())) {
 					for (const operand of children(inner, 'ScalarOperator')) visitScalar(operand, computed);
 					return;
 				}
 				break;
+			case 'Intrinsic':
+				if ((inner.attrs.FunctionName ?? '').toLowerCase() === 'isnull') {
+					for (const operand of children(inner, 'ScalarOperator')) visitScalar(operand, computed);
+					return;
+				}
+				break;
+			case 'IF': {
+				// CASE WHEN <condition> THEN a ELSE b: a and b reach the output, the condition only chooses.
+				const condition = child(inner, 'Condition');
+				if (condition) collect(condition);
+				for (const branch of ['Then', 'Else']) {
+					const part = child(inner, branch);
+					if (part) visitScalar(child(part, 'ScalarOperator'), computed);
+				}
+				return;
 			}
 		}
-		const collect = (element: XmlElement): void => {
-			if (element.name === 'Aggregate' && COUNTING_AGGREGATES.has((element.attrs.AggType ?? '').toUpperCase())) return;
-			if (element.name === 'ColumnReference') visit(toColumn(element), true);
-			element.children.forEach(collect);
-		};
 		collect(inner);
+	};
+
+	const collect = (element: XmlElement): void => {
+		if (revealsNothing(element)) return;
+		if (element.name === 'ColumnReference') visit(toColumn(element), true);
+		element.children.forEach(collect);
 	};
 
 	const visit = (target: PlanColumn, computed: boolean): void => {

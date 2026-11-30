@@ -25,7 +25,9 @@ export const ANON_KINDS = [
 ] as const;
 
 export type AnonKind = typeof ANON_KINDS[number];
-export type RuleAction = 'block' | 'hide' | 'anon';
+/** `allow` only lifts a section's `default hide`; the others protect the column. */
+export type RuleAction = 'block' | 'hide' | 'anon' | 'allow';
+export type ProtectingAction = Exclude<RuleAction, 'allow'>;
 
 export interface Rule {
 	action: RuleAction;
@@ -36,6 +38,8 @@ export interface Rule {
 	column: string;
 	/** `file:line`, shown in refusals so the reader can find the rule. */
 	source: string;
+	/** True for the hide a `default hide` section gives a column no rule names. */
+	isDefault?: boolean;
 }
 
 interface CompiledRule extends Rule {
@@ -47,7 +51,12 @@ interface CompiledRule extends Rule {
 interface Section {
 	databases: RegExp[];
 	rules: CompiledRule[];
+	/** `file:line` of a `default hide` line: columns no rule names are hidden. */
+	defaultHide?: string;
 }
+
+/** Catalog metadata, not data: a `default hide` does not apply to these schemas. */
+const METADATA_SCHEMAS = new Set(['sys', 'information_schema']);
 
 /** The parts of a column as SQL Server names them; names compare case-insensitively. */
 export interface ColumnName {
@@ -57,7 +66,7 @@ export interface ColumnName {
 	column: string;
 }
 
-const STRENGTH: Record<RuleAction, number> = { anon: 1, hide: 2, block: 3 };
+const STRENGTH: Record<RuleAction, number> = { allow: 0, anon: 1, hide: 2, block: 3 };
 
 /** `*` matches any run of characters and `?` one character; everything else is literal. */
 export function wildcardPattern(pattern: string): RegExp {
@@ -93,12 +102,21 @@ export function parseRules(text: string, file: string): Section[] {
 
 		const words = line.split(/\s+/);
 		const action = words[0]!.toLowerCase();
-		if (action !== 'block' && action !== 'hide' && action !== 'anon') {
-			throw new ProtectionError(`Rules file error at ${where}: unknown rule "${words[0]}" (use block, hide or anon)`);
+		if (action !== 'block' && action !== 'hide' && action !== 'anon' && action !== 'allow' && action !== 'default') {
+			throw new ProtectionError(`Rules file error at ${where}: unknown rule "${words[0]}" (use block, hide, anon, allow or default)`);
 		}
 		const current = sections[sections.length - 1];
 		if (!current) {
 			throw new ProtectionError(`Rules file error at ${where}: rule before the first [db: ...] section`);
+		}
+		if (action === 'default') {
+			const mode = words[1]?.toLowerCase();
+			if (words.length !== 2 || (mode !== 'hide' && mode !== 'keep')) {
+				throw new ProtectionError(`Rules file error at ${where}: use "default hide" or "default keep"`);
+			}
+			if (mode === 'hide') current.defaultHide = where;
+			else delete current.defaultHide;
+			return;
 		}
 		const expected = action === 'anon' ? 3 : 2;
 		if (words.length !== expected) {
@@ -137,6 +155,7 @@ export function parseRules(text: string, file: string): Section[] {
 }
 
 export function describeRule(rule: Rule): string {
+	if (rule.isDefault) return `default hide (${rule.source})`;
 	const target = `${rule.schema}.${rule.object}.${rule.column}`;
 	return `${rule.action} ${target}${rule.kind ? ` ${rule.kind}` : ''} (${rule.source})`;
 }
@@ -168,11 +187,16 @@ export class RuleSet {
 	}
 
 	isEmpty(): boolean {
-		return this.sections.every(section => section.rules.length === 0);
+		return this.sections.every(section => section.rules.length === 0 && !section.defaultHide);
 	}
 
 	matchesDatabase(database: string): boolean {
-		return this.sections.some(section => section.rules.length > 0 && section.databases.some(p => p.test(database)));
+		return this.sections.some(section => (section.rules.length > 0 || section.defaultHide) && section.databases.some(p => p.test(database)));
+	}
+
+	/** True when an allow rule names the column. */
+	isAllowed(column: ColumnName): boolean {
+		return this.rulesForDatabase(column.database).some(rule => rule.action === 'allow' && matches(rule, column));
 	}
 
 	hasAnon(): boolean {
@@ -199,7 +223,9 @@ export class RuleSet {
 	}
 
 	/**
-	 * The strongest rule for the column: block > hide > anon. Two anon rules of
+	 * The rule that protects the column: block > hide > anon, then the hide of
+	 * a `default hide` section for a column no rule names. An allow rule never
+	 * weakens a protecting rule; it only lifts the default. Two anon rules of
 	 * different kinds that are equally specific cannot both be applied, so the
 	 * column is treated as unusable rather than picking one.
 	 */
@@ -213,8 +239,16 @@ export class RuleSet {
 				['Give the column one anon kind in the rules files'],
 			);
 		}
-		this.cache.set(key, top[0]);
-		return top[0];
+		const rule = top[0] ?? this.defaultRule(column);
+		this.cache.set(key, rule);
+		return rule;
+	}
+
+	private defaultRule(column: ColumnName): Rule | undefined {
+		if (METADATA_SCHEMAS.has(column.schema.toLowerCase())) return undefined;
+		const section = this.sections.find(s => s.defaultHide && s.databases.some(p => p.test(column.database)));
+		if (!section || this.isAllowed(column)) return undefined;
+		return { action: 'hide', schema: '*', object: '*', column: '*', source: section.defaultHide!, isDefault: true };
 	}
 
 	/**
@@ -230,9 +264,7 @@ export class RuleSet {
 	 */
 	rulesFor(column: ColumnName): Rule[] {
 		const matching = this.rulesForDatabase(column.database)
-			.filter(rule => rule.matchSchema.test(column.schema)
-				&& rule.matchObject.test(column.object)
-				&& rule.matchColumn.test(column.column));
+			.filter(rule => rule.action !== 'allow' && matches(rule, column));
 		const derived = this.derived.get(columnKey(column)) ?? [];
 		const all: Rule[] = [...matching, ...derived];
 		if (all.length === 0) return [];
@@ -242,6 +274,10 @@ export class RuleSet {
 		if (strongest !== STRENGTH.anon) return top(all);
 		return [...mostSpecific(top(matching)), ...top(derived)];
 	}
+}
+
+function matches(rule: CompiledRule, column: ColumnName): boolean {
+	return rule.matchSchema.test(column.schema) && rule.matchObject.test(column.object) && rule.matchColumn.test(column.column);
 }
 
 /** Literal characters per part, column first: the part that names the data decides. */

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { loadRules, parseRules, ruleLabel, RuleSet, wildcardPattern } from '../../rules/rules.js';
+import { describeRule, loadRules, parseRules, ruleLabel, RuleSet, wildcardPattern } from '../../rules/rules.js';
 import { ProtectionError } from '../../errors.js';
 
 const column = (database: string, schema: string, object: string, name: string) => ({ database, schema, object, column: name });
@@ -95,6 +95,30 @@ describe('RuleSet', () => {
 		const mixed = new RuleSet(parseRules('[db: *]\nanon dbo.T.C name', 'r'));
 		mixed.addDerived(column('X', 'dbo', 'T', 'C'), { action: 'anon', kind: 'code', schema: 'dbo', object: 'V', column: 'C', source: 'v' });
 		expect(() => mixed.ruleFor(column('X', 'dbo', 'T', 'C'))).toThrow('different kinds');
+	});
+
+	it('should hide columns no rule names in a default hide section, except allowed and catalog columns', () => {
+		const listed = new RuleSet(parseRules('[db: Trade_*]\ndefault hide\nallow dbo.T.*\nanon dbo.T.Email email\n[db: Other]\nhide dbo.T.Notes', 'r'));
+		expect(listed.ruleFor(column('Trade_1', 'dbo', 'T', 'Id'))).toBeUndefined();
+		expect(listed.ruleFor(column('Trade_1', 'dbo', 'T', 'Email'))!.kind).toBe('email');
+		const hidden = listed.ruleFor(column('Trade_1', 'dbo', 'U', 'Id'))!;
+		expect(hidden.action).toBe('hide');
+		expect(hidden.isDefault).toBe(true);
+		expect(describeRule(hidden)).toBe('default hide (r:2)');
+		expect(listed.ruleFor(column('Trade_1', 'sys', 'tables', 'name'))).toBeUndefined();
+		expect(listed.ruleFor(column('Other', 'dbo', 'U', 'Id'))).toBeUndefined();
+		expect(listed.matchesDatabase('Trade_1')).toBe(true);
+	});
+
+	it('should make a section with only default hide count as rules', () => {
+		const only = new RuleSet(parseRules('[db: X]\ndefault hide', 'r'));
+		expect(only.isEmpty()).toBe(false);
+		expect(only.matchesDatabase('X')).toBe(true);
+	});
+
+	it('should reject a default line it does not know', () => {
+		expect(() => parseRules('[db: X]\ndefault show', 'r')).toThrow('use "default hide" or "default keep"');
+		expect(() => parseRules('[db: X]\nallow dbo.T.C extra', 'r')).toThrow('allow takes only');
 	});
 
 	it('should keep names with dots apart in its cache', () => {
