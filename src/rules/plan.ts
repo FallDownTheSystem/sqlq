@@ -45,6 +45,12 @@ export interface Lineage {
 	direct: PlanColumn[];
 	/** Base columns that a function, operator or aggregate reads to compute the output. */
 	computed: PlanColumn[];
+	/**
+	 * True when a constant other than NULL or '' reaches the output beside the
+	 * direct columns (a CASE branch, a UNION branch). Faking it with the
+	 * column's kind would show the fake of a value the query chose.
+	 */
+	constants: boolean;
 	/** True when part of the lineage could not be followed. */
 	unknown: boolean;
 }
@@ -55,24 +61,21 @@ const COUNTING_AGGREGATES = new Set(['COUNT', 'COUNT_BIG', 'COUNTSTAR']);
 const PICKING_AGGREGATES = new Set(['ANY', 'MIN', 'MAX']);
 /** Built-in functions that return only a length. */
 const LENGTH_FUNCTIONS = new Set(['len', 'datalength']);
-/** True for a part of an expression whose result reveals nothing of the column values inside it but their presence or length. */
-function revealsNothing(element: XmlElement): boolean {
-	if (element.name === 'Aggregate') return COUNTING_AGGREGATES.has((element.attrs.AggType ?? '').toUpperCase());
-	if (element.name === 'Intrinsic') return LENGTH_FUNCTIONS.has((element.attrs.FunctionName ?? '').toLowerCase());
-	return isNullTest(element);
-}
 
 /**
  * `x IS NULL` and `x IS NOT NULL` compile to Compare IS / IS NOT against a NULL
  * constant. The same operators without a NULL constant are IS [NOT] DISTINCT
  * FROM, which compares values and so is not a null test.
  */
-function isNullTest(element: XmlElement): boolean {
-	if (element.name !== 'Compare' || !['IS', 'IS NOT'].includes((element.attrs.CompareOp ?? '').toUpperCase())) return false;
-	return children(element, 'ScalarOperator').some(operand => {
-		const inner = scalarInner(operand);
-		return inner?.name === 'Const' && (inner.attrs.ConstValue ?? '').toUpperCase() === 'NULL';
-	});
+function isNullConstant(scalar: XmlElement): boolean {
+	const inner = scalarInner(scalar);
+	return inner?.name === 'Const' && (inner.attrs.ConstValue ?? '').toUpperCase() === 'NULL';
+}
+
+/** A constant whose fake would tell nothing: NULL or an empty string. */
+function isEmptyConstant(element: XmlElement): boolean {
+	const value = element.attrs.ConstValue;
+	return value === undefined || value.toUpperCase() === 'NULL' || constantValue(value) === '';
 }
 
 function unbracket(value: string | undefined): string | undefined {
@@ -150,14 +153,19 @@ function tableFunction(element: XmlElement): TableFunction {
 	const schema = unbracket(object?.attrs.Schema);
 	const name = unbracket(object?.attrs.Table) ?? '';
 	const parameterList = child(element, 'ParameterList');
+	// Expressions (Expr1003) are kept too: the engine traces them to the columns they are built from.
 	const parameters = parameterList
-		? [...walk(parameterList)].filter(e => e.name === 'ColumnReference').map(toColumn).filter(column => column.table !== undefined)
+		? [...walk(parameterList)].filter(e => e.name === 'ColumnReference').map(toColumn).filter(column => !column.column.startsWith('@'))
 		: [];
 	return { object: schema && schema.toLowerCase() !== 'sys' ? `${schema}.${name}` : undefined, parameters };
 }
 
 function scalarInner(scalar: XmlElement | undefined): XmlElement | undefined {
 	return scalar?.children[0];
+}
+
+function isImplicit(convert: XmlElement): boolean {
+	return convert.attrs.Implicit === 'true' || convert.attrs.Implicit === '1';
 }
 
 function columnOf(scalar: XmlElement | undefined): PlanColumn | undefined {
@@ -218,12 +226,49 @@ function comparisons(root: XmlElement, parameters: Map<string, string>): Compari
  * Follows an output column back through the plan's defined values to the
  * base columns it is made of, and tells apart values that pass through
  * unchanged from values a function or aggregate computes from them.
- * COUNT, LEN, DATALENGTH and IS NULL reveal nothing about the values they
- * read, so their input is not part of the lineage.
+ * COUNT, LEN, DATALENGTH and IS NULL of a plain column reveal nothing about
+ * its values, so that column is not part of the lineage. Of anything else
+ * (LEN(REPLICATE('x', ASCII(col)))) they reveal what the inner expression
+ * computes, so then the inner columns count as computed.
  */
 export function lineage(plan: Plan, column: PlanColumn): Lineage {
-	const result: Lineage = { direct: [], computed: [], unknown: false };
+	const result: Lineage = { direct: [], computed: [], constants: false, unknown: false };
 	const seen = new Set<string>();
+
+	/** A plain column, a constant, or an implicit conversion or plan alias of one: its value, unchanged. */
+	const bare = (scalar: XmlElement | undefined, depth = 0): boolean => {
+		const inner = scalarInner(scalar);
+		if (!inner || depth > 32) return false;
+		if (inner.name === 'Const') return true;
+		if (inner.name === 'Convert' && isImplicit(inner)) return bare(child(inner, 'ScalarOperator'), depth + 1);
+		const reference = inner.name === 'Identifier' ? child(inner, 'ColumnReference') : undefined;
+		return reference !== undefined && bareColumn(toColumn(reference), depth + 1);
+	};
+	const bareColumn = (target: PlanColumn, depth: number): boolean => {
+		if (target.table !== undefined || target.column.startsWith('@')) return true;
+		const definition = plan.definitions.get(target.column);
+		if (!definition || depth > 32) return false;
+		const rest = definition.children.slice(1);
+		if (rest.every(element => element.name === 'ColumnReference')) {
+			return rest.every(element => bareColumn(toColumn(element), depth + 1));
+		}
+		return bare(rest.find(element => element.name === 'ScalarOperator'), depth + 1);
+	};
+
+	/** A part of an expression whose result shows only whether a plain column has a value, or how long it is. */
+	const revealsNothing = (element: XmlElement): boolean => {
+		const operands = children(element, 'ScalarOperator');
+		if (element.name === 'Aggregate') {
+			return COUNTING_AGGREGATES.has((element.attrs.AggType ?? '').toUpperCase()) && operands.every(operand => bare(operand));
+		}
+		if (element.name === 'Intrinsic') {
+			return LENGTH_FUNCTIONS.has((element.attrs.FunctionName ?? '').toLowerCase()) && operands.every(operand => bare(operand));
+		}
+		if (element.name === 'Compare' && ['IS', 'IS NOT'].includes((element.attrs.CompareOp ?? '').toUpperCase())) {
+			return operands.some(isNullConstant) && operands.every(operand => bare(operand));
+		}
+		return false;
+	};
 
 	const visitScalar = (scalar: XmlElement | undefined, computed: boolean): void => {
 		const inner = scalarInner(scalar);
@@ -240,9 +285,10 @@ export function lineage(plan: Plan, column: PlanColumn): Lineage {
 				return;
 			}
 			case 'Const':
+				if (!computed && !isEmptyConstant(inner)) result.constants = true;
 				return;
 			case 'Convert':
-				if (inner.attrs.Implicit === 'true' || inner.attrs.Implicit === '1') {
+				if (isImplicit(inner)) {
 					visitScalar(child(inner, 'ScalarOperator'), computed);
 					return;
 				}
@@ -255,7 +301,11 @@ export function lineage(plan: Plan, column: PlanColumn): Lineage {
 				break;
 			case 'Intrinsic':
 				if ((inner.attrs.FunctionName ?? '').toLowerCase() === 'isnull') {
-					for (const operand of children(inner, 'ScalarOperator')) visitScalar(operand, computed);
+					// The replacement takes the type of the first argument, and a conversion to it can cut the value.
+					children(inner, 'ScalarOperator').forEach((operand, i) => {
+						if (i > 0 && scalarInner(operand)?.name === 'Convert') collect(operand);
+						else visitScalar(operand, computed);
+					});
 					return;
 				}
 				break;

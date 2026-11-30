@@ -52,6 +52,8 @@ type Action = { type: 'keep' } | { type: 'drop' } | { type: 'token' } | { type: 
 interface Reach {
 	direct: Rule[];
 	computed: Rule[];
+	/** A constant reaches the output beside the direct columns. */
+	constants: boolean;
 }
 
 interface DescribedColumn {
@@ -286,9 +288,17 @@ export class Protection {
 					['Query the tables the function reads instead'],
 				);
 			}
-			const protectedInput = fn.parameters.find(column => this.ruleFor(column, current) !== undefined);
-			if (protectedInput) {
-				throw new ProtectionError(`Refused: ${this.columnLabel(protectedInput, current)} is passed to a table function, whose output the rules cannot trace`);
+			for (const parameter of fn.parameters) {
+				// An expression parameter (a subquery, STRING_AGG) is traced to the columns it is built from.
+				const traced = parameter.table !== undefined ? undefined : lineage(plan, parameter);
+				const inputs = traced ? [...traced.direct, ...traced.computed] : [parameter];
+				if (traced?.unknown) {
+					throw new ProtectionError('Refused: a value passed to a table function cannot be traced, so the rules cannot be checked');
+				}
+				const protectedInput = inputs.find(column => this.ruleFor(column, current) !== undefined);
+				if (protectedInput) {
+					throw new ProtectionError(`Refused: ${this.columnLabel(protectedInput, current)} is passed to a table function, whose output the rules cannot trace`);
+				}
 			}
 		}
 	}
@@ -616,40 +626,33 @@ export class Protection {
 				table: source.source_table!,
 				column: source.source_column!,
 			}, current)));
-		const unsourced = sources.flatMap((list, i) => (list.length === 0 ? [i] : []));
+		// Only the base-table source (mode 1) makes a column plain. A view column
+		// the view computes has a source in mode 2 only, and its value may be
+		// built from any base column, so it is traced like an expression.
+		const unsourced = base.flatMap((column, i) => (column.source_table && column.source_column ? [] : [i]));
 		const reach = (traced: Lineage): Reach => ({
 			direct: traced.direct.map(reference => this.ruleFor(reference, current)).filter(counts),
 			computed: traced.computed.map(reference => this.ruleFor(reference, current)).filter(counts),
+			constants: traced.constants,
 		});
 
 		// The root output list of a plan is not in SELECT order (base columns come
-		// in table order, expressions in the order they were defined), so a plan
-		// output is never matched to a result column by its position.
-		const outputs = plan.outputs ?? [];
-		const traced = outputs.map(output => lineage(plan, output));
-		const sourceTexts = new Set(sources.flat().map(columnText).map(text => text.toLowerCase()));
-		const passing = outputs.flatMap((output, j) => {
-			if (output.table !== undefined && sourceTexts.has(columnText(this.columnName(output, current)).toLowerCase())) return [];
-			const found = reach(traced[j]!);
-			return found.direct.length + found.computed.length > 0 ? [{ output, found }] : [];
-		});
+		// in table order, expressions in the order they were defined), and one
+		// plan output can feed several result columns, so plan outputs are never
+		// matched to result columns. When any of them carries protected data,
+		// every column without a base source is traced by a probe of its own.
+		const traced = (plan.outputs ?? []).map(output => lineage(plan, output));
 		const unknown = plan.outputs === undefined || traced.some(entry => entry.unknown);
 		if (unknown && unsourced.length > 0 && protectedReads) {
 			throw new ProtectionError(`Refused: the source of output column "${labels[unsourced[0]!]}" cannot be traced while the query reads protected columns`);
 		}
-
-		// A protected plan output that no described column explains is either not
-		// returned (a sort key) or one of the columns without a source. With one
-		// such column, every protected expression is its; otherwise a probe per
-		// column tells which.
+		const carriesProtected = traced.some(entry => {
+			const found = reach(entry);
+			return found.direct.length + found.computed.length > 0;
+		});
 		const unsourcedReach = new Map<number, Reach>();
-		if (passing.length > 0 && unsourced.length === 1 && passing.every(entry => entry.output.table === undefined)) {
-			unsourcedReach.set(unsourced[0]!, {
-				direct: passing.flatMap(entry => entry.found.direct),
-				computed: passing.flatMap(entry => entry.found.computed),
-			});
-		} else if (passing.length > 0) {
-			const probed = await Promise.all(unsourced.map(i => this.probeColumn(connection, query, labels, i, base[i]!.name)));
+		if (carriesProtected) {
+			const probed = await Promise.all(unsourced.map(i => this.probeColumn(connection, query, labels, i, base.length)));
 			unsourced.forEach((i, k) => unsourcedReach.set(i, reach(probed[k]!)));
 		}
 
@@ -658,25 +661,28 @@ export class Protection {
 			const allowed = sources[i]!.some(source => this.rules.isAllowed(source));
 			const described = sources[i]!.map(source => this.rules.ruleFor(source)).filter(counts).filter(rule => !(allowed && rule.isDefault));
 			const found = unsourcedReach.get(i);
-			return decide(labels[i]!, { direct: [...described, ...(found?.direct ?? [])], computed: found?.computed ?? [] });
+			return decide(labels[i]!, {
+				direct: [...described, ...(found?.direct ?? [])],
+				computed: found?.computed ?? [],
+				constants: found?.constants ?? false,
+			});
 		});
 	}
 
 	/**
-	 * The lineage of one result column that has no source in the result
-	 * description (an expression, a UNION column, or a column of a derived
-	 * table built from one). The query is compiled as a derived table that
-	 * returns only this column, so the probe plan has a single output and its
-	 * lineage is exact.
+	 * The lineage of one result column that has no base source in the result
+	 * description (an expression, a UNION column, a computed view column). The
+	 * query is compiled as a derived table that returns only this column, found
+	 * by its position, so the probe plan has a single output and its lineage is
+	 * exact.
 	 */
-	private async probeColumn(connection: EngineConnection, query: string, labels: readonly string[], index: number, name: string | null): Promise<Lineage> {
+	private async probeColumn(connection: EngineConnection, query: string, labels: readonly string[], index: number, count: number): Promise<Lineage> {
 		const label = labels[index]!;
 		const untraceable = () => new ProtectionError(
 			`Refused: output column "${label}" may be built from a protected column, and its source cannot be traced`,
-			['Give every computed output column a unique name (AS name)', 'Or query each UNION branch on its own'],
+			['Query each UNION branch on its own, or select fewer computed columns'],
 		);
-		const duplicate = labels.filter(other => other.toLowerCase() === label.toLowerCase()).length > 1;
-		const probe = name && !duplicate ? probeQuery(query, name) : undefined;
+		const probe = probeQuery(query, index, count);
 		if (!probe) throw untraceable();
 
 		// A compile error of the probe is not shown: the probe is not the user's text, and it can hold translated values.
@@ -760,7 +766,8 @@ function decide(label: string, reach: Reach): Action {
 		throw new ProtectionError(`Refused: output column "${label}" comes from a column the rule ${describeRule(block)} blocks`);
 	}
 	if (rules.some(rule => rule.action === 'hide')) return { type: 'drop' };
-	if (reach.computed.length > 0 || new Set(reach.direct.map(rule => rule.kind)).size > 1) return { type: 'token' };
+	// A constant beside the column (CASE ... THEN '00100' ELSE Postal) would show the fake of a value the query chose.
+	if (reach.computed.length > 0 || reach.constants || new Set(reach.direct.map(rule => rule.kind)).size > 1) return { type: 'token' };
 	return { type: 'anon', kind: reach.direct[0]!.kind!, rule: reach.direct[0]! };
 }
 
@@ -798,15 +805,16 @@ function rebuild(tokens: readonly Token[], replacements: Map<number, string>): s
 	return tokens.map((token, i) => replacements.get(i) ?? token.text).join('');
 }
 
-/** FOR JSON or FOR XML at any depth: a nested one builds its text from protected values just the same. */
 /**
- * The query as a derived table that returns only the named column:
- * `[WITH ...] SELECT [probe].[name] FROM (<select>) AS [probe]`. A CTE list
- * stays in front, and a final ORDER BY (with OFFSET or OPTION after it) is
- * cut, because a derived table may not have one; neither changes where a
- * column's values come from. Undefined when the query has no such shape.
+ * The query as a derived table that returns only its column at `index` (of
+ * `count`): `[WITH ...] SELECT [sqlq_probe].[c2] FROM (<select>) AS
+ * [sqlq_probe]([c1], [c2], ...)`. The column list names every column by its
+ * position, so unnamed and duplicate names do not matter. A CTE list stays
+ * in front, and a final ORDER BY (with OFFSET or OPTION after it) is cut,
+ * because a derived table may not have one; neither changes where a column's
+ * values come from. Undefined when the query has no such shape.
  */
-export function probeQuery(query: string, column: string): string | undefined {
+export function probeQuery(query: string, index: number, count: number): string | undefined {
 	const tokens = tokenize(query.trim().replace(/;\s*$/, ''));
 	let depth = 0;
 	let main = -1;
@@ -825,8 +833,11 @@ export function probeQuery(query: string, column: string): string | undefined {
 	const end = orderBy > main ? orderBy : tokens.length;
 	const text = (from: number, to: number) => tokens.slice(from, to).map(token => token.text).join('');
 	const probe = quoteIdentifier('sqlq_probe');
-	return `${text(0, main)}SELECT ${probe}.${quoteIdentifier(column)} FROM (${text(main, end).trim()}) AS ${probe}`;
+	const names = Array.from({ length: count }, (_, i) => `[c${i + 1}]`);
+	return `${text(0, main)}SELECT ${probe}.${names[index]} FROM (${text(main, end).trim()}) AS ${probe}(${names.join(', ')})`;
 }
+
+/** FOR JSON or FOR XML at any depth: a nested one builds its text from protected values just the same. */
 
 function hasForJsonOrXml(tokens: readonly Token[]): boolean {
 	const words = tokens.filter(token => token.type !== 'space');

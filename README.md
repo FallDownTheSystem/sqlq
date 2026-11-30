@@ -283,13 +283,15 @@ The query runs on the real values, and each output column is replaced by what it
 | Output column | Result |
 |---|---|
 | uses a hidden column anywhere (also through `default hide`) | the column is removed |
-| passes the values of one anon kind through: the column itself, `UNION`, `GROUP BY`, `MIN`, `MAX`, `ISNULL`, `COALESCE`, a `CASE` branch | the fake of that kind, the same fake as for the column itself |
-| is computed from anon columns: `LEFT`, `CONCAT`, `SUM`, `STRING_AGG`, a `CASE` whose condition tests the value, or values of different kinds | a token such as `anon:hhpwgnm4xz` |
-| uses protected columns only in `COUNT`, `COUNT_BIG`, `LEN`, `DATALENGTH`, `IS NULL` or `IS NOT NULL` | the real result |
+| passes the values of one anon kind through: the column itself, `UNION`, `GROUP BY`, `MIN`, `MAX`, `ISNULL`, `COALESCE`, a `CASE` branch whose other branches are columns of that kind, `NULL` or `''` | the fake of that kind, the same fake as for the column itself |
+| is computed from anon columns: `LEFT`, `CONCAT`, `SUM`, `STRING_AGG`, a `CASE` whose condition tests the value, values of different kinds, or a column beside another constant (`CASE ... THEN 'x' ELSE col`) | a token such as `anon:hhpwgnm4xz` |
+| uses protected columns only as `COUNT(col)`, `COUNT_BIG(col)`, `LEN(col)`, `DATALENGTH(col)`, `col IS NULL` or `col IS NOT NULL` of the plain column | the real result |
 
-A token is a keyed hash: the same value always gives the same token, so `GROUP BY LEFT(gsrn, 5)` still groups correctly, but the value cannot be read from it, and a token in a query is not translated back. A value that the column's kind cannot fake also gets a token. `FOR JSON` and `FOR XML` over protected columns are refused, because a fake cannot be put inside the document.
+`LEN`, `COUNT` and `IS NULL` stay real only around a plain column: around a computed value (`LEN(REPLICATE('x', ASCII(col)))`, `COUNT(CASE WHEN col LIKE 'a%' THEN 1 END)`) they give a token. A constant beside a column gives the whole column tokens, because its fake would pair a value the query chose with its fake.
 
-A result column that the server cannot trace to a table column (an expression, a `UNION` column) is traced by compiling the query once more as a derived table that returns only that column. Give such columns unique names (`AS name`); a column that cannot be traced this way refuses the query.
+A token is a keyed hash: the same value always gives the same token, in any column and query, so `GROUP BY LEFT(gsrn, 5)` still groups correctly, and a token in a query is not translated back. Tokens do not hide equality: a query that computes a known value (`LEFT(col, 0) + 'A'`) gets that value's token and can compare it with the tokens of other computed values. Like the filter oracle below, this lets a query that sets out to recover values do so piece by piece; the rules keep values from being shown, they do not stop a query written to extract them. A value that the column's kind cannot fake also gets a token. `FOR JSON` and `FOR XML` over protected columns are refused, because a fake cannot be put inside the document.
+
+A result column that the server does not trace to a base table column (an expression, a `UNION` column, a column a view computes) is traced by compiling the query once more as a derived table that returns only that column, found by its position. A column that cannot be traced this way refuses the query.
 
 ### Metadata
 

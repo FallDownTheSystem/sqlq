@@ -235,7 +235,7 @@ export class RuleSet {
 		const top = this.rulesFor(column);
 		if (new Set(top.map(rule => rule.kind)).size > 1) {
 			throw new ProtectionError(
-				`Column ${columnText(column)} has anon rules of different kinds: ${top.map(describeRule).join('; ')}`,
+				`Refused: column ${columnText(column)} has anon rules of different kinds: ${top.map(describeRule).join('; ')}`,
 				['Give the column one anon kind in the rules files'],
 			);
 		}

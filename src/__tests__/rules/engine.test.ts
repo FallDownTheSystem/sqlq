@@ -50,6 +50,15 @@ function computePlan(scalar: string): string {
 	</Statements></Batch></BatchSequence></ShowPlanXML>`;
 }
 
+/** A plan whose root outputs are these UsePlace columns, as they are. */
+function outputPlan(columns: string[]): string {
+	return `<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements>
+		<StmtSimple StatementType="SELECT"><QueryPlan><RelOp PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan">
+			<OutputList>${columns.map(column => `<ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="${column}" />`).join('')}</OutputList>
+		</RelOp></QueryPlan></StmtSimple>
+	</Statements></Batch></BatchSequence></ShowPlanXML>`;
+}
+
 interface Described {
 	name: string;
 	/** [table, column] of the base column, from describe mode 1. */
@@ -308,10 +317,22 @@ describe('plan fixtures', () => {
 		['LEN(col) stays real', `<Intrinsic FunctionName="len">${GSRN_SCALAR}</Intrinsic>`, [[18]], (v: unknown) => expect(v).toBe(18)],
 		['ISNULL(col, \'\') gets the fake', `<Intrinsic FunctionName="isnull">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="''" /></ScalarOperator></Intrinsic>`, [[REAL_GSRN]],
 			(v: unknown) => expect(v).toMatch(/^643\d{15}$/)],
-		['a CASE branch gets the fake, and so does its constant',
-			`<IF><Condition><ScalarOperator><Compare CompareOp="IS">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Compare></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'none'" /></ScalarOperator></Then><Else>${GSRN_SCALAR}</Else></IF>`,
-			[[REAL_GSRN], ['none']],
-			(v: unknown, rows: unknown[][]) => { expect(v).toMatch(/^643\d{15}$/); expect(rows[1]![0]).not.toBe('none'); }],
+		['a CASE branch gets the fake when the other branch is NULL',
+			`<IF><Condition><ScalarOperator><Compare CompareOp="IS NOT">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Compare></ScalarOperator></Condition><Then>${GSRN_SCALAR}</Then><Else><ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Else></IF>`,
+			[[REAL_GSRN]], (v: unknown) => expect(v).toMatch(/^643\d{15}$/)],
+		['a CASE branch beside a chosen constant gives tokens, so the constant\'s fake is never shown',
+			`<IF><Condition><ScalarOperator><Compare CompareOp="IS">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Compare></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'643000000000000017'" /></ScalarOperator></Then><Else>${GSRN_SCALAR}</Else></IF>`,
+			[[REAL_GSRN], ['643000000000000017']],
+			(v: unknown, rows: unknown[][]) => { expect(v).toMatch(/^anon:/); expect(rows[1]![0]).toMatch(/^anon:/); }],
+		['LEN of a computed value gives a token',
+			`<Intrinsic FunctionName="len"><ScalarOperator><Intrinsic FunctionName="replicate"><ScalarOperator><Const ConstValue="'x'" /></ScalarOperator><ScalarOperator><Intrinsic FunctionName="ascii">${GSRN_SCALAR}</Intrinsic></ScalarOperator></Intrinsic></ScalarOperator></Intrinsic>`,
+			[[54]], (v: unknown) => expect(v).toMatch(/^anon:/)],
+		['COUNT of a CASE that tests the value gives a token',
+			`<Aggregate AggType="COUNT"><ScalarOperator><IF><Condition><ScalarOperator><Intrinsic FunctionName="like">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="'6%'" /></ScalarOperator></Intrinsic></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="(1)" /></ScalarOperator></Then><Else><ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Else></IF></ScalarOperator></Aggregate>`,
+			[[3]], (v: unknown) => expect(v).toMatch(/^anon:/)],
+		['ISNULL whose replacement is converted to a shorter type gives a token',
+			`<Intrinsic FunctionName="isnull"><ScalarOperator><Const ConstValue="NULL" /></ScalarOperator><ScalarOperator><Convert DataType="varchar" Length="17" Implicit="1">${GSRN_SCALAR}</Convert></ScalarOperator></Intrinsic>`,
+			[['64300696601018456']], (v: unknown) => expect(v).toMatch(/^anon:/)],
 		['a CASE that tests only IS NULL stays real',
 			`<IF><Condition><ScalarOperator><Compare CompareOp="IS NOT">${GSRN_SCALAR}<ScalarOperator><Const ConstValue="NULL" /></ScalarOperator></Compare></ScalarOperator></Condition><Then><ScalarOperator><Const ConstValue="'yes'" /></ScalarOperator></Then><Else><ScalarOperator><Const ConstValue="'no'" /></ScalarOperator></Else></IF>`,
 			[['yes']], (v: unknown) => expect(v).toBe('yes')],
@@ -327,6 +348,33 @@ describe('plan fixtures', () => {
 		check(result.rows[0]![0], result.rows);
 	});
 
+	it('a column without a source whose value is a plain column another output also returns: is traced by its probe', async () => {
+		// The plan has one output, UsePlace_GSRN, which feeds both a described column and one without a source.
+		const plan = () => outputPlan(['UsePlace_GSRN']);
+		const { connection, plans } = mockConnection({
+			plan,
+			describe: [{ name: 'a', source: ['UsePlace', 'UsePlace_GSRN'] }, { name: 'y' }],
+			columns: ['a', 'y'],
+			rows: [[REAL_GSRN, REAL_GSRN]],
+		});
+		const result = await run(protection(), connection, 'SELECT t.UsePlace_GSRN AS a, g.UsePlace_GSRN AS y FROM dbo.UsePlace t JOIN (SELECT UsePlace_GSRN FROM dbo.UsePlace GROUP BY UsePlace_GSRN) g ON g.UsePlace_GSRN = t.UsePlace_GSRN');
+		expect(result.rows[0]![1]).toMatch(/^643\d{15}$/);
+		expect(result.rows[0]![1]).toBe(result.rows[0]![0]);
+		expect(plans.some(text => text.includes('[sqlq_probe].[c2]'))).toBe(true);
+	});
+
+	it('a view column the view computes (source in the view description only): is traced to its base columns', async () => {
+		const upperNotes = computePlan(`<Intrinsic FunctionName="upper"><ScalarOperator><Identifier><ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="Notes" /></Identifier></ScalarOperator></Intrinsic>`);
+		const { connection } = mockConnection({
+			plan: () => upperNotes,
+			describe: [{ name: 'S', view: ['UsePlaceView', 'S'] }],
+			columns: ['S'],
+			rows: [['SECRET-NOTE']],
+		});
+		const result = await run(protection(), connection, 'SELECT S FROM dbo.UsePlaceView');
+		expect(result.columns).toEqual([]);
+	});
+
 	it('a computed column over a hidden column: drops the column', async () => {
 		const rules = `${RULES}hide  dbo.UsePlace.UsePlace_GSRN\n`;
 		const { connection } = mockConnection({ plan: 'left', describe: [{ name: 'prefix' }], columns: ['prefix'], rows: [['643']] });
@@ -337,8 +385,8 @@ describe('plan fixtures', () => {
 	it('a UNION column reordered by an outer SELECT: traces each column by its own probe, not by plan order', async () => {
 		// The plan lists Union1004 (i) before Union1005 (g), but the SELECT returns g first.
 		const plan = (query: string) => {
-			if (query.includes('[sqlq_probe].[g]')) return concatPlan([['Union1005', 'UsePlace_GSRN']]);
-			if (query.includes('[sqlq_probe].[i]')) return concatPlan([['Union1004', 'UsePlace_Id']]);
+			if (query.includes('[sqlq_probe].[c1]')) return concatPlan([['Union1005', 'UsePlace_GSRN']]);
+			if (query.includes('[sqlq_probe].[c2]')) return concatPlan([['Union1004', 'UsePlace_Id']]);
 			return concatPlan([['Union1004', 'UsePlace_Id'], ['Union1005', 'UsePlace_GSRN']]);
 		};
 		const { connection, plans } = mockConnection({ plan, describe: [{ name: 'g' }, { name: 'i' }], columns: ['g', 'i'], rows: [[REAL_GSRN, 7]] });
@@ -639,6 +687,15 @@ describe('opaque plan parts', () => {
 		await expect(run(protection(), connection, "SELECT value FROM dbo.UsePlace CROSS APPLY STRING_SPLIT(Notes, ' ')")).rejects.toThrow('table function');
 	});
 
+	it('refuses an expression over a protected column passed to a built-in table function', async () => {
+		const { connection } = mockConnection({
+			plan: () => fnPlan(`<ComputeScalar><DefinedValues><DefinedValue><ColumnReference Column="Expr1003" /><ScalarOperator><Aggregate AggType="STRING_AGG"><ScalarOperator><Identifier><ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_Name" /></Identifier></ScalarOperator></Aggregate></ScalarOperator></DefinedValue></DefinedValues></ComputeScalar>`
+				+ '<TableValuedFunction><Object Table="[STRING_SPLIT]" /><ParameterList><ScalarOperator><Identifier><ColumnReference Column="Expr1003" /></Identifier></ScalarOperator></ParameterList></TableValuedFunction>'),
+		});
+		await expect(run(protection(), connection, "SELECT value FROM STRING_SPLIT((SELECT STRING_AGG(UsePlace_Name, '|') FROM dbo.UsePlace), '|')"))
+			.rejects.toThrow('UsePlace_Name is passed to a table function');
+	});
+
 	it('refuses a batch of two statements', async () => {
 		const { connection } = mockConnection({
 			plan: () => fnPlan('').replace('</Statements>', '<StmtSimple StatementType="SELECT" /></Statements>'),
@@ -769,23 +826,23 @@ allow dbo.UsePlaceView.Notes
 		const plan = () => computePlan(`<Intrinsic FunctionName="upper"><ScalarOperator><Identifier><ColumnReference Database="[${DB}]" Schema="[dbo]" Table="[UsePlace]" Column="Notes" /></Identifier></ScalarOperator></Intrinsic>`);
 		const { connection } = mockConnection({ plan, describe: [{ name: 'x' }], columns: ['x'], rows: [['SECRET']] });
 		const result = await run(protection(ALLOW), connection, 'SELECT UPPER(Notes) AS x FROM dbo.UsePlace');
-		expect(JSON.stringify(result)).not.toContain('SECRET');
+		expect(result.columns).toEqual([]);
 	});
 });
 
 describe('probeQuery', () => {
-	it('wraps the query as a derived table that returns one column', () => {
-		expect(probeQuery('SELECT TOP 5 a, b FROM t ORDER BY a', 'b'))
-			.toBe('SELECT [sqlq_probe].[b] FROM (SELECT TOP 5 a, b FROM t) AS [sqlq_probe]');
+	it('wraps the query as a derived table that returns one column, named by its position', () => {
+		expect(probeQuery('SELECT TOP 5 a, b FROM t ORDER BY a', 1, 2))
+			.toBe('SELECT [sqlq_probe].[c2] FROM (SELECT TOP 5 a, b FROM t) AS [sqlq_probe]([c1], [c2])');
 	});
 
 	it('keeps a CTE list in front and an ORDER BY inside parentheses', () => {
-		expect(probeQuery('WITH c AS (SELECT 1 AS a) SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM c UNION ALL SELECT 2, 3 ORDER BY n;', 'n'))
-			.toBe('WITH c AS (SELECT 1 AS a) SELECT [sqlq_probe].[n] FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM c UNION ALL SELECT 2, 3) AS [sqlq_probe]');
+		expect(probeQuery('WITH c AS (SELECT 1 AS a) SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM c UNION ALL SELECT 2, 3 ORDER BY n;', 1, 2))
+			.toBe('WITH c AS (SELECT 1 AS a) SELECT [sqlq_probe].[c2] FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS n FROM c UNION ALL SELECT 2, 3) AS [sqlq_probe]([c1], [c2])');
 	});
 
-	it('quotes the column name and gives up on a query of another shape', () => {
-		expect(probeQuery('SELECT 1 AS [x]]y]', 'x]y')).toBe('SELECT [sqlq_probe].[x]]y] FROM (SELECT 1 AS [x]]y]) AS [sqlq_probe]');
-		expect(probeQuery('(SELECT 1 AS a)', 'a')).toBeUndefined();
+	it('names unnamed and duplicate columns, and gives up on a query of another shape', () => {
+		expect(probeQuery('SELECT LEFT(a, 1), a, a FROM t', 0, 3)).toBe('SELECT [sqlq_probe].[c1] FROM (SELECT LEFT(a, 1), a, a FROM t) AS [sqlq_probe]([c1], [c2], [c3])');
+		expect(probeQuery('(SELECT 1 AS a)', 0, 1)).toBeUndefined();
 	});
 });
