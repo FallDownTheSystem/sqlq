@@ -206,7 +206,7 @@ sqlq -d mydb query -f reports/monthly.sql
 
 ## As an Agent Skill
 
-You can give a coding agent terminal-level SQL Server access by exposing `sqlq` through an [Agent Skill](https://agentskills.io). The repo includes a reference skill at [`examples/sqlq-skill.md`](examples/sqlq-skill.md) covering all commands, output modes, connection options, and error handling. Copy it into your project or global skills directory.
+You can give a coding agent terminal-level SQL Server access by exposing `sqlq` through an [Agent Skill](https://agentskills.io). The repo includes the skill at [`skills/sqlq/SKILL.md`](skills/sqlq/SKILL.md): all commands, output modes, connection options (Entra MFA, the credential store), the data-protection rules, `--pi-out`, and error handling. Copy the `skills/sqlq` folder into your project's or your global skills directory (for Claude Code, `.claude/skills/` or `~/.claude/skills/`).
 
 ## Data protection (`.sqlq-rules`)
 
