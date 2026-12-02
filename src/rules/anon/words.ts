@@ -1,5 +1,7 @@
 // Word lists for dictionary fakes. Every entry must stay unique within its list:
 // a duplicate would make two picks produce the same fake.
+// The lists only shape new fakes: a value already in the anonymisation map keeps
+// its recorded fake, so the lists can grow without changing earlier fakes.
 
 export const FIRST_NAMES = [
 	'Aada', 'Aapo', 'Aarne', 'Aatu', 'Aili', 'Aino', 'Aleksi', 'Alli', 'Anja', 'Anneli',
@@ -18,6 +20,37 @@ export const FIRST_NAMES = [
 	'Tapani', 'Tapio', 'Tarja', 'Teemu', 'Terhi', 'Tiina', 'Timo', 'Toivo', 'Tomi', 'Tuija',
 	'Tuomas', 'Tuula', 'Tyyne', 'Unto', 'Urho', 'Ursula', 'Valtteri', 'Veikko', 'Veli', 'Venla',
 	'Vesa', 'Vilho', 'Ville', 'Virpi', 'Väinö', 'Ylermi', 'Yrjö', 'Aune', 'Elmeri', 'Hilma',
+	'Aava', 'Adeliina', 'Aija', 'Aila', 'Aira', 'Alina', 'Alma', 'Amalia', 'Amanda', 'Anita',
+	'Anna', 'Anni', 'Anniina', 'Annikki', 'Annukka', 'Anu', 'Asta', 'Auli', 'Aulikki', 'Aurora',
+	'Eeva', 'Eevi', 'Eira', 'Eliisa', 'Elisa', 'Ella', 'Ellen', 'Elma', 'Elviira', 'Emilia',
+	'Emmi', 'Enni', 'Erika', 'Essi', 'Fanni', 'Hanne', 'Hannele', 'Heidi', 'Helena', 'Helka',
+	'Helli', 'Helvi', 'Hertta', 'Hilda', 'Hilja', 'Hillevi', 'Iina', 'Iiris', 'Inka', 'Irene',
+	'Irma', 'Irmeli', 'Jaana', 'Jasmin', 'Jemina', 'Jenna', 'Jonna', 'Josefiina', 'Julia', 'Kaisa',
+	'Kaisu', 'Kanerva', 'Karoliina', 'Kati', 'Katri', 'Kielo', 'Kiia', 'Kirsti', 'Laila', 'Lahja',
+	'Lea', 'Leila', 'Lempi', 'Liina', 'Lilja', 'Linnea', 'Lumi', 'Lyydia', 'Maarit', 'Mari',
+	'Maria', 'Marika', 'Marita', 'Marjatta', 'Marjut', 'Martta', 'Matilda', 'Meeri', 'Meri', 'Mervi',
+	'Miia', 'Milja', 'Mimmi', 'Minja', 'Mira', 'Mirjami', 'Nanna', 'Nea', 'Neea', 'Nelli',
+	'Noora', 'Oili', 'Olga', 'Onerva', 'Oona', 'Outi', 'Paula', 'Pauliina', 'Pia', 'Piia',
+	'Pihla', 'Pinja', 'Pirita', 'Raakel', 'Rauha', 'Reetta', 'Riina', 'Ritva', 'Rosa', 'Saana',
+	'Sade', 'Saija', 'Saila', 'Saimi', 'Salla', 'Santra', 'Sari', 'Seija', 'Selma', 'Senja',
+	'Siina', 'Silja', 'Silvia', 'Sini', 'Sinikka', 'Sirkka', 'Siru', 'Soile', 'Sointu', 'Sonja',
+	'Taimi', 'Taina', 'Taru', 'Tea', 'Tellervo', 'Terttu', 'Tiia', 'Tilda', 'Toini', 'Tuire',
+	'Tuuli', 'Tuulia', 'Tytti', 'Tyyni', 'Ulla', 'Ulpu', 'Vappu', 'Varpu', 'Veera', 'Vieno',
+	'Viivi', 'Vilma', 'Viola', 'Virve', 'Vuokko', 'Aaro', 'Aarni', 'Aatos', 'Ahti', 'Aimo',
+	'Aki', 'Akseli', 'Aleksanteri', 'Allan', 'Alpo', 'Altti', 'Anssi', 'Ari', 'Arttu', 'Arvo',
+	'Atte', 'Aukusti', 'Aulis', 'Eemil', 'Eerik', 'Einari', 'Elias', 'Eliel', 'Eljas', 'Elmo',
+	'Emil', 'Erik', 'Erno', 'Ernesti', 'Hannes', 'Henri', 'Henrik', 'Hugo', 'Iivari', 'Ilari',
+	'Ilmo', 'Ilpo', 'Into', 'Ismo', 'Jalmari', 'Jalo', 'Jarkko', 'Jarmo', 'Jarno', 'Jere',
+	'Jesse', 'Joel', 'Johannes', 'Jonne', 'Joonas', 'Joonatan', 'Jori', 'Jouni', 'Juhani', 'Julius',
+	'Juuso', 'Jyri', 'Jyrki', 'Kaapo', 'Kaarle', 'Kaarlo', 'Kai', 'Kalervo', 'Kalevi', 'Kasper',
+	'Kauko', 'Keijo', 'Kosti', 'Kristian', 'Kullervo', 'Kustaa', 'Lasse', 'Lassi', 'Launo', 'Lenni',
+	'Leo', 'Mainio', 'Markus', 'Mauno', 'Mauri', 'Mika', 'Mikael', 'Miro', 'Nestori', 'Niklas',
+	'Niko', 'Ohto', 'Oiva', 'Oliver', 'Oskari', 'Otso', 'Oula', 'Paavali', 'Patrik', 'Pauli',
+	'Peetu', 'Pertti', 'Petteri', 'Pyry', 'Raine', 'Rainer', 'Rami', 'Rasmus', 'Rauno', 'Reima',
+	'Reino', 'Riku', 'Roope', 'Sampo', 'Samuli', 'Sauli', 'Severi', 'Simo', 'Sulevi', 'Taneli',
+	'Tarmo', 'Tauno', 'Teijo', 'Tero', 'Tommi', 'Toni', 'Topi', 'Topias', 'Torsti', 'Tuomo',
+	'Tuukka', 'Uljas', 'Uolevi', 'Urpo', 'Usko', 'Valto', 'Veeti', 'Veijo', 'Vertti', 'Viljami',
+	'Vilppu', 'Visa', 'Voitto', 'Yrjänä',
 ];
 
 export const LAST_NAMES = [
@@ -34,8 +67,41 @@ export const LAST_NAMES = [
 	'Salonen', 'Savolainen', 'Seppälä', 'Sirola', 'Sjöberg', 'Suominen', 'Suonpää', 'Takala', 'Tanskanen', 'Tervo',
 	'Tiainen', 'Toivonen', 'Tuominen', 'Turunen', 'Tuovinen', 'Ukkonen', 'Vainio', 'Valtonen', 'Vartiainen', 'Väisänen',
 	'Vesterinen', 'Viitala', 'Virta', 'Virtanen', 'Vuorinen', 'Wahlroos', 'Ylönen', 'Ylinen', 'Österberg', 'Öhman',
+	'Aaltonen', 'Aho', 'Ahokas', 'Ahola', 'Ahtiainen', 'Ahvenainen', 'Alanen', 'Alanko', 'Alatalo', 'Alho',
+	'Antikainen', 'Anttonen', 'Arponen', 'Asikainen', 'Auvinen', 'Eerola', 'Elo', 'Eloranta', 'Enqvist', 'Erkkilä',
+	'Eronen', 'Eskelinen', 'Forsman', 'Grönlund', 'Haapala', 'Haapanen', 'Haapaniemi', 'Haavisto', 'Hakola', 'Hakulinen',
+	'Halinen', 'Halme', 'Halttunen', 'Hannonen', 'Harjula', 'Hartikainen', 'Hautala', 'Hautamäki', 'Hautaniemi', 'Heikkinen',
+	'Heikura', 'Heiskanen', 'Helander', 'Helenius', 'Hietala', 'Hietanen', 'Hirvelä', 'Hokkanen', 'Holmberg', 'Holopainen',
+	'Honkala', 'Hovi', 'Huhtala', 'Huotari', 'Hurme', 'Hyttinen', 'Hytönen', 'Hyvärinen', 'Häkkinen', 'Hänninen',
+	'Härkönen', 'Hölttä', 'Ihalainen', 'Ijäs', 'Itkonen', 'Jalonen', 'Jauhiainen', 'Jokelainen', 'Juvonen', 'Jylhä',
+	'Jääskeläinen', 'Kaartinen', 'Kaikkonen', 'Kalliola', 'Kallioinen', 'Kanerva', 'Kangasniemi', 'Kankaanpää', 'Kantola', 'Karhu',
+	'Karppinen', 'Kaukonen', 'Kauppila', 'Kemppi', 'Keränen', 'Kervinen', 'Kiiski', 'Kiiskinen', 'Kilpeläinen', 'Kirjavainen',
+	'Kivimäki', 'Kivinen', 'Kiviniemi', 'Koistinen', 'Koivula', 'Koivumäki', 'Koivunen', 'Kokkonen', 'Koljonen', 'Komulainen',
+	'Kontio', 'Korpela', 'Korpi', 'Koski', 'Kosunen', 'Kotilainen', 'Kotiranta', 'Kovanen', 'Kuisma', 'Kuittinen',
+	'Kujala', 'Kukkonen', 'Kumpulainen', 'Kunnas', 'Kuosmanen', 'Kurki', 'Kuronen', 'Kuusisto', 'Kyllönen', 'Kärki',
+	'Kärkkäinen', 'Laaksonen', 'Laamanen', 'Lahtela', 'Lahti', 'Lamminen', 'Lankinen', 'Lassila', 'Laukkanen', 'Laurila',
+	'Lauronen', 'Lehikoinen', 'Lehmonen', 'Lehtimäki', 'Lehtola', 'Leino', 'Lepistö', 'Leskinen', 'Liimatainen', 'Lindberg',
+	'Lindell', 'Lindfors', 'Lindström', 'Liukkonen', 'Loikkanen', 'Lukkarinen', 'Lundqvist', 'Luukkainen', 'Luukkonen', 'Lyytikäinen',
+	'Malinen', 'Mannila', 'Martikainen', 'Marttila', 'Matikainen', 'Mattsson', 'Meriläinen', 'Mertanen', 'Mikkola', 'Mononen',
+	'Muhonen', 'Mustakallio', 'Muurinen', 'Myllykangas', 'Myllymäki', 'Myllyniemi', 'Mäenpää', 'Mäki', 'Mänttäri', 'Mäntylä',
+	'Nevalainen', 'Niemelä', 'Niinistö', 'Nikula', 'Nissinen', 'Nousiainen', 'Nurmela', 'Nurminen', 'Nykänen', 'Nyman',
+	'Nyström', 'Oikarinen', 'Oinonen', 'Oksala', 'Ollikainen', 'Orava', 'Paajanen', 'Paananen', 'Paasonen', 'Paavola',
+	'Pajari', 'Pakarinen', 'Palo', 'Palomäki', 'Parviainen', 'Pasanen', 'Pekkala', 'Pekkarinen', 'Peltomäki', 'Peltoniemi',
+	'Pentikäinen', 'Penttilä', 'Penttinen', 'Perälä', 'Petäjä', 'Peura', 'Pietikäinen', 'Pihlaja', 'Piironen', 'Pikkarainen',
+	'Pirinen', 'Pohjola', 'Pollari', 'Puhakka', 'Puranen', 'Purola', 'Pursiainen', 'Puska', 'Pykäläinen', 'Pöllänen',
+	'Raatikainen', 'Rahkonen', 'Raitanen', 'Rajala', 'Rantala', 'Rautanen', 'Rautiainen', 'Reinikainen', 'Riihelä', 'Riikonen',
+	'Rissanen', 'Ronkainen', 'Ruohonen', 'Ruokonen', 'Ruotsalainen', 'Ruuska', 'Ruuskanen', 'Rytkönen', 'Ryynänen', 'Räsänen',
+	'Saarela', 'Saari', 'Saarikoski', 'Saastamoinen', 'Sainio', 'Sallinen', 'Salmela', 'Salmenkivi', 'Salmi', 'Salomaa',
+	'Sandberg', 'Savela', 'Selin', 'Seppänen', 'Sihvonen', 'Sillanpää', 'Siltanen', 'Simola', 'Sinervo', 'Sinisalo',
+	'Sipilä', 'Sirviö', 'Snellman', 'Soininen', 'Sorsa', 'Strandberg', 'Suhonen', 'Suikkanen', 'Suomela', 'Suoranta',
+	'Sundqvist', 'Syrjälä', 'Tahvanainen', 'Taipale', 'Talvitie', 'Tamminen', 'Tenhunen', 'Tervonen', 'Tiilikainen', 'Tikkanen',
+	'Tirkkonen', 'Toivanen', 'Toivola', 'Tolonen', 'Tolvanen', 'Tossavainen', 'Tuomela', 'Tuomi', 'Tuppurainen', 'Turpeinen',
+	'Tynkkynen', 'Tähtinen', 'Uotila', 'Urpelainen', 'Uusimäki', 'Uusitalo', 'Vaara', 'Vainikainen', 'Vainikka', 'Valkama',
+	'Valkonen', 'Vanhala', 'Vanhanen', 'Vartia', 'Vehviläinen', 'Venäläinen', 'Vesala', 'Viitanen', 'Viljanen', 'Vilkman',
+	'Virkki', 'Virkkunen', 'Virolainen', 'Voutilainen', 'Vuorela', 'Vuori', 'Wikström', 'Ylikoski', 'Ylitalo',
 ];
 
+// Current municipalities, then former ones that merged into others: all real place names.
 export const MUNICIPALITIES = [
 	'Akaa', 'Alavus', 'Asikkala', 'Askola', 'Aura', 'Enontekiö', 'Eura', 'Eurajoki', 'Evijärvi', 'Forssa',
 	'Haapajärvi', 'Haapavesi', 'Hailuoto', 'Halsua', 'Hamina', 'Hankasalmi', 'Hanko', 'Harjavalta', 'Hartola', 'Hattula',
@@ -64,7 +130,22 @@ export const MUNICIPALITIES = [
 	'Tohmajärvi', 'Toholampi', 'Toivakka', 'Tornio', 'Turku', 'Tuusniemi', 'Tuusula', 'Tyrnävä', 'Ulvila', 'Urjala',
 	'Utajärvi', 'Utsjoki', 'Uurainen', 'Uusikaarlepyy', 'Uusikaupunki', 'Vaala', 'Vaasa', 'Valkeakoski', 'Vantaa', 'Varkaus',
 	'Vehmaa', 'Vesanto', 'Vesilahti', 'Veteli', 'Vieremä', 'Vihti', 'Viitasaari', 'Vimpeli', 'Virolahti', 'Virrat',
-	'Vöyri', 'Ylitornio', 'Ylivieska', 'Ylöjärvi', 'Ypäjä', 'Ähtäri', 'Äänekoski',
+	'Vöyri', 'Ylitornio', 'Ylivieska', 'Ylöjärvi', 'Ypäjä', 'Ähtäri', 'Äänekoski', 'Alajärvi', 'Alavieska', 'Enonkoski',
+	'Espoo', 'Helsinki', 'Honkajoki', 'Kemiönsaari', 'Koski Tl', 'Luoto', 'Maalahti', 'Marttila', 'Masku', 'Merijärvi',
+	'Merikarvia', 'Miehikkälä', 'Mustasaari', 'Mäntyharju', 'Brändö', 'Eckerö', 'Finström', 'Föglö', 'Geta', 'Hammarland',
+	'Jomala', 'Kumlinge', 'Kökar', 'Lemland', 'Lumparland', 'Maarianhamina', 'Saltvik', 'Sottunga', 'Sund', 'Vårdö',
+	'Alahärmä', 'Alastaro', 'Anjalankoski', 'Anttola', 'Askainen', 'Dragsfjärd', 'Elimäki', 'Eno', 'Halikko', 'Haukipudas',
+	'Haukivuori', 'Hauho', 'Himanka', 'Houtskari', 'Iniö', 'Jaala', 'Jalasjärvi', 'Joutseno', 'Juankoski', 'Jurva',
+	'Jäppilä', 'Kalanti', 'Kalvola', 'Karjaa', 'Karjalohja', 'Karttula', 'Kerimäki', 'Kesälahti', 'Kestilä', 'Kiihtelysvaara',
+	'Kiikala', 'Kiikoinen', 'Kiiminki', 'Kisko', 'Kiukainen', 'Korpilahti', 'Korppoo', 'Kortesjärvi', 'Kuivaniemi', 'Kuorevesi',
+	'Kuru', 'Kuusankoski', 'Kuusjoki', 'Kylmäkoski', 'Kälviä', 'Köyliö', 'Lammi', 'Lavia', 'Lehtimäki', 'Leivonmäki',
+	'Lemu', 'Lohtaja', 'Luopioinen', 'Längelmäki', 'Maaninka', 'Mellilä', 'Merimasku', 'Mietoinen', 'Mouhijärvi', 'Muurla',
+	'Nastola', 'Nauvo', 'Nilsiä', 'Nurmo', 'Oravainen', 'Oulunsalo', 'Perniö', 'Pertteli', 'Peräseinäjoki', 'Piippola',
+	'Pohja', 'Pulkkila', 'Punkaharju', 'Pyhäselkä', 'Pylkönmäki', 'Rantsila', 'Rautio', 'Renko', 'Ristiina', 'Rymättylä',
+	'Sahalahti', 'Sammatti', 'Savonranta', 'Suodenniemi', 'Suolahti', 'Suomenniemi', 'Suomusjärvi', 'Sumiainen', 'Särkisalo', 'Tammisaari',
+	'Teisko', 'Temmes', 'Toijala', 'Tuulos', 'Tuupovaara', 'Töysä', 'Ullava', 'Uukuniemi', 'Valkeala', 'Valtimo',
+	'Vammala', 'Vehkalahti', 'Vehmersalmi', 'Velkua', 'Viiala', 'Vihanti', 'Viljakkala', 'Virtasalmi', 'Vuolijoki', 'Värtsilä',
+	'Vähäkyrö', 'Västanfjärd', 'Yli-Ii', 'Ylihärmä', 'Ylikiiminki', 'Ylistaro', 'Ylämaa', 'Yläne', 'Äetsä',
 ];
 
 export const STREET_STEMS = [
@@ -75,10 +156,22 @@ export const STREET_STEMS = [
 	'Orava', 'Paju', 'Pelto', 'Pihlaja', 'Puisto', 'Pursi', 'Rasti', 'Rinne', 'Ruusu', 'Saari',
 	'Salmi', 'Sammal', 'Satama', 'Savi', 'Sepän', 'Sirkka', 'Suvi', 'Tammi', 'Tapio', 'Tervas',
 	'Tuuli', 'Tähti', 'Uitto', 'Vaahtera', 'Vasara', 'Veräjä', 'Virta', 'Vuori', 'Väinä', 'Ylä',
+	'Aamu', 'Ahde', 'Aho', 'Alppi', 'Ankkuri', 'Apila', 'Haka', 'Halla', 'Hanhi', 'Hauki',
+	'Hieta', 'Hilla', 'Hirvi', 'Humala', 'Ilta', 'Jousi', 'Juhla', 'Jäkälä', 'Kaarna', 'Kaivo',
+	'Kanerva', 'Kannel', 'Karhu', 'Kartano', 'Kaura', 'Keto', 'Kide', 'Kivi', 'Koivikko', 'Kontio',
+	'Kotka', 'Kuikka', 'Kulta', 'Kurki', 'Kuu', 'Kuusikko', 'Kylä', 'Laakso', 'Lampi', 'Latu',
+	'Lehvä', 'Lumi', 'Luoto', 'Lähde', 'Maja', 'Malmi', 'Meri', 'Mustikka', 'Myrsky', 'Neilikka',
+	'Niemi', 'Noro', 'Nummi', 'Ohra', 'Oja', 'Otava', 'Paasi', 'Peippo', 'Petäjä', 'Pihka',
+	'Pilvi', 'Pohja', 'Pouta', 'Puola', 'Puro', 'Pyy', 'Raita', 'Ruis', 'Rusko', 'Saarni',
+	'Sara', 'Sarastus', 'Siili', 'Silta', 'Sinikello', 'Sorsa', 'Suo', 'Suvanto', 'Sääski', 'Taimen',
+	'Talli', 'Tamma', 'Tiira', 'Tilhi', 'Tuomi', 'Tupa', 'Turve', 'Tyrni', 'Ulappa', 'Uoma',
+	'Vaara', 'Valkama', 'Vanamo', 'Varpu', 'Vehnä', 'Vesi', 'Viita', 'Vilja', 'Vuokko', 'Kuovi',
+	'Kärppä', 'Majava', 'Hirsi', 'Kuohu', 'Lohi', 'Muikku', 'Ruoho', 'Pajukko', 'Kanto', 'Rastas',
 ];
 
 export const STREET_TYPES = [
 	'tie', 'katu', 'kuja', 'polku', 'väylä', 'rinne', 'tanhua', 'kaari', 'ranta', 'mäki', 'piha', 'raitti',
+	'puistikko', 'kulma', 'aukio', 'tori', 'portti', 'vainio', 'niitty', 'kaarre',
 ];
 
 export const COMPANY_PREFIXES = [
@@ -86,6 +179,16 @@ export const COMPANY_PREFIXES = [
 	'Keski', 'Kivi', 'Kotka', 'Kuura', 'Lappi', 'Lumi', 'Länsi', 'Meri', 'Metsä', 'Pohjois',
 	'Polar', 'Revon', 'Sampo', 'Satama', 'Sisu', 'Suvi', 'Tapio', 'Terä', 'Tuuli', 'Ukko',
 	'Valo', 'Vesi', 'Vuori', 'Väinö', 'Ylä', 'Ahti', 'Ilma', 'Kide', 'Otava', 'Pihka',
+	'Aamu', 'Aava', 'Ahjo', 'Airut', 'Aurora', 'Boreal', 'Delta', 'Eko', 'Ensi', 'Fenno',
+	'Graniitti', 'Halla', 'Hanki', 'Hela', 'Hiili', 'Hopea', 'Ilves', 'Into', 'Jousi', 'Kaari',
+	'Kajo', 'Kanto', 'Karelia', 'Kaski', 'Kipinä', 'Kirkas', 'Kolmio', 'Koru', 'Kristalli', 'Kulta',
+	'Kuu', 'Kuusi', 'Laakso', 'Laine', 'Louhi', 'Lumo', 'Luoto', 'Maa', 'Majakka', 'Merkki',
+	'Mesi', 'Napa', 'Nordic', 'Nova', 'Ohto', 'Oiva', 'Onni', 'Opas', 'Paasi', 'Pelto',
+	'Pilvi', 'Pohja', 'Polku', 'Pouta', 'Puro', 'Rasti', 'Rauta', 'Rivi', 'Ruska', 'Saimaa',
+	'Salmi', 'Sarastus', 'Satu', 'Silta', 'Sini', 'Sointu', 'Taiga', 'Taimi', 'Taivas', 'Tammi',
+	'Tarmo', 'Teho', 'Tieto', 'Toivo', 'Tori', 'Tunturi', 'Turva', 'Tähti', 'Uusi', 'Vaara',
+	'Valkea', 'Vanamo', 'Varma', 'Verso', 'Viima', 'Vilja', 'Vire', 'Virta', 'Visio', 'Vuoksi',
+	'Yhteis', 'Ydin', 'Kaiku', 'Lehto', 'Nummi', 'Saari', 'Kontio', 'Hirvi', 'Kaste', 'Pursi',
 ];
 
 export const COMPANY_STEMS = [
@@ -93,6 +196,15 @@ export const COMPANY_STEMS = [
 	'tukku', 'kauppa', 'puu', 'metalli', 'data', 'media', 'koneistus', 'asennus', 'huolto', 'mittaus',
 	'verkko', 'lämpö', 'automaatio', 'projekti', 'invest', 'rahoitus', 'talo', 'maa', 'kone', 'paja',
 	'laite', 'tuote', 'tila', 'teollisuus', 'insinöörit', 'design', 'systeemit', 'valmistus', 'kiinteistö', 'kehitys',
+	'rakenne', 'betoni', 'maalaus', 'putki', 'ikkuna', 'ovi', 'katto', 'lasi', 'kivi', 'maanrakennus',
+	'varasto', 'terminaali', 'huolinta', 'ravintola', 'kahvila', 'leipomo', 'kalastus', 'maatalous', 'metsä', 'saha',
+	'puutyö', 'kaluste', 'sisustus', 'tekstiili', 'paino', 'kustannus', 'viestintä', 'mainos', 'markkinointi', 'ohjelmisto',
+	'softa', 'tieto', 'analytiikka', 'laskenta', 'tilitoimisto', 'kirjanpito', 'juridiikka', 'vakuutus', 'isännöinti', 'siivous',
+	'puhtaus', 'turva', 'vartiointi', 'hoiva', 'terveys', 'klinikka', 'optiikka', 'liikunta', 'matkat', 'matkailu',
+	'taksi', 'auto', 'autotalo', 'rengas', 'konepaja', 'teräs', 'valimo', 'hitsaus', 'robotiikka', 'elektroniikka',
+	'kemia', 'laboratorio', 'ympäristö', 'kierrätys', 'vesi', 'jätehuolto', 'tuulivoima', 'bioenergia', 'kaukolämpö', 'voimala',
+	'agentuuri', 'maahantuonti', 'vienti', 'hallinto', 'henkilöstö', 'rekry', 'koulutus', 'akatemia', 'studio', 'filmi',
+	'ääni', 'musiikki', 'pelit', 'arkkitehdit', 'suunnittelu', 'maisema', 'piha', 'puutarha', 'taimisto', 'kauppahuone',
 ];
 
 /** Legal-form words that mark a party value as a company. */
