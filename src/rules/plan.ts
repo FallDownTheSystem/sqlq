@@ -17,6 +17,8 @@ export interface Comparison {
 export interface Plan {
 	/** Every base-table column the plan reads, in any operator. */
 	references: PlanColumn[];
+	/** Every object the plan reads, also one read without columns (COUNT(*)). */
+	objects: PlanObject[];
 	/** The columns the statement returns, in order; undefined for a trivial plan with no operators. */
 	outputs: PlanColumn[] | undefined;
 	definitions: Map<string, XmlElement>;
@@ -27,6 +29,11 @@ export interface Plan {
 	userFunctions: string[];
 	/** Table-valued function operators, with the user object they call (if any) and the columns passed to them. */
 	tableFunctions: TableFunction[];
+}
+
+export interface PlanObject {
+	database: string | undefined;
+	schema: string | undefined;
 }
 
 export interface TableFunction {
@@ -106,12 +113,17 @@ export function parsePlan(xml: string): Plan {
 
 	// A column appears in many operators; each distinct column is checked once.
 	const references = new Map<string, PlanColumn>();
+	const objects = new Map<string, PlanObject>();
 	const definitions = new Map<string, XmlElement>();
 	const parameters = new Map<string, string>();
 	const statements: XmlElement[] = [];
 
 	for (const element of walk(root)) {
 		if (element.name === 'StmtSimple') statements.push(element);
+		if ((element.name === 'Object' || element.name === 'ColumnReference') && element.attrs.Table !== undefined) {
+			const object = { database: unbracket(element.attrs.Database), schema: unbracket(element.attrs.Schema) };
+			objects.set(JSON.stringify([object.database, object.schema]).toLowerCase(), object);
+		}
 		if (element.name === 'ColumnReference') {
 			const column = toColumn(element);
 			if (column.table !== undefined) {
@@ -139,6 +151,7 @@ export function parsePlan(xml: string): Plan {
 
 	return {
 		references: [...references.values()],
+		objects: [...objects.values()],
 		outputs,
 		definitions,
 		comparisons: comparisons(root, parameters),

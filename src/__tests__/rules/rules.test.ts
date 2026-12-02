@@ -34,6 +34,8 @@ describe('parseRules', () => {
 		['hide with a kind', '[db: *]\nhide dbo.T.C name', 'takes only'],
 		['a two-part target', '[db: *]\nhide T.C', 'is not <schema>.<object>.<column>'],
 		['an empty database pattern', '[db: a, ]', 'empty database pattern'],
+		['an unknown unlisted mode', 'unlisted hide', 'use "unlisted block" or "unlisted keep"'],
+		['unlisted inside a section', '[db: a]\nunlisted block', 'must come before the first'],
 	])('should refuse %s', (_name, text, message) => {
 		expect(() => parseRules(text, 'rules')).toThrow(ProtectionError);
 		expect(() => parseRules(text, 'rules')).toThrow(message);
@@ -42,6 +44,29 @@ describe('parseRules', () => {
 	it('should accept bracketed parts', () => {
 		const [section] = parseRules('[db: *]\nhide [dbo].[My.Table].[Col]', 'rules');
 		expect(section!.rules[0]!.object).toBe('My.Table');
+	});
+});
+
+describe('unlisted block', () => {
+	const rules = (...files: string[]) => new RuleSet(files.flatMap((text, i) => parseRules(text, `file${i}`)));
+
+	it('should be off without the line, and off with "unlisted keep"', () => {
+		expect(rules('[db: A]\nhide dbo.T.C').unlistedBlock()).toBeUndefined();
+		expect(rules('unlisted keep\n[db: A]').unlistedBlock()).toBeUndefined();
+	});
+
+	it('should turn on from either file, and a keep in the other file cannot turn it off', () => {
+		const set = rules('unlisted block\n[db: A]', 'unlisted keep\n[db: B]');
+		expect(set.unlistedBlock()).toBe('file0:1');
+		expect(set.isEmpty()).toBe(false);
+	});
+
+	it('should list a database by a pattern with a literal character, also in an empty section', () => {
+		const set = rules('unlisted block\n[db: *]\nblock dbo.T.Password\n[db: Trade_*, ?]\n[db: Billing]\nallow dbo.T.*');
+		expect(set.isListed('Trade_Prod')).toBe(true);
+		expect(set.isListed('billing')).toBe(true);
+		expect(set.isListed('X')).toBe(false);
+		expect(set.isListed('Reporting')).toBe(false);
 	});
 });
 

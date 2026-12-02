@@ -50,13 +50,25 @@ interface CompiledRule extends Rule {
 
 interface Section {
 	databases: RegExp[];
+	/** The database patterns with a literal character: only these list a database for `unlisted block`. */
+	listing: RegExp[];
 	rules: CompiledRule[];
 	/** `file:line` of a `default hide` line: columns no rule names are hidden. */
 	defaultHide?: string;
+	/**
+	 * `file:line` of an `unlisted block` line. The line stands before every
+	 * section and is kept as a section that matches no database, so the merged
+	 * files stay one list of sections.
+	 */
+	unlistedBlock?: string;
 }
 
-/** Catalog metadata, not data: a `default hide` does not apply to these schemas. */
+/** Catalog metadata, not data: `default hide` and `unlisted block` do not apply to these schemas. */
 const METADATA_SCHEMAS = new Set(['sys', 'information_schema']);
+
+export function isMetadataSchema(schema: string): boolean {
+	return METADATA_SCHEMAS.has(schema.toLowerCase());
+}
 
 /** The parts of a column as SQL Server names them; names compare case-insensitively. */
 export interface ColumnName {
@@ -96,16 +108,31 @@ export function parseRules(text: string, file: string): Section[] {
 			if (patterns.some(p => !p)) {
 				throw new ProtectionError(`Rules file error at ${where}: empty database pattern in "${line}"`);
 			}
-			sections.push({ databases: patterns.map(wildcardPattern), rules: [] });
+			sections.push({
+				databases: patterns.map(wildcardPattern),
+				listing: patterns.filter(p => /[^*?]/.test(p)).map(wildcardPattern),
+				rules: [],
+			});
 			return;
 		}
 
 		const words = line.split(/\s+/);
 		const action = words[0]!.toLowerCase();
-		if (action !== 'block' && action !== 'hide' && action !== 'anon' && action !== 'allow' && action !== 'default') {
-			throw new ProtectionError(`Rules file error at ${where}: unknown rule "${words[0]}" (use block, hide, anon, allow or default)`);
+		if (action === 'unlisted') {
+			const mode = words[1]?.toLowerCase();
+			if (words.length !== 2 || (mode !== 'block' && mode !== 'keep')) {
+				throw new ProtectionError(`Rules file error at ${where}: use "unlisted block" or "unlisted keep"`);
+			}
+			if (sections.some(section => !section.unlistedBlock)) {
+				throw new ProtectionError(`Rules file error at ${where}: "unlisted" must come before the first [db: ...] section`);
+			}
+			if (mode === 'block') sections.push({ databases: [], listing: [], rules: [], unlistedBlock: where });
+			return;
 		}
-		const current = sections[sections.length - 1];
+		if (action !== 'block' && action !== 'hide' && action !== 'anon' && action !== 'allow' && action !== 'default') {
+			throw new ProtectionError(`Rules file error at ${where}: unknown rule "${words[0]}" (use block, hide, anon, allow, default or unlisted)`);
+		}
+		const current = sections.filter(section => !section.unlistedBlock).at(-1);
 		if (!current) {
 			throw new ProtectionError(`Rules file error at ${where}: rule before the first [db: ...] section`);
 		}
@@ -187,7 +214,25 @@ export class RuleSet {
 	}
 
 	isEmpty(): boolean {
-		return this.sections.every(section => section.rules.length === 0 && !section.defaultHide);
+		return this.sections.every(section => section.rules.length === 0 && !section.defaultHide && !section.unlistedBlock);
+	}
+
+	/**
+	 * `file:line` of an `unlisted block` line in any file. Either file can turn
+	 * it on and neither can turn it off, as with every other rule.
+	 */
+	unlistedBlock(): string | undefined {
+		return this.sections.find(section => section.unlistedBlock)?.unlistedBlock;
+	}
+
+	/**
+	 * True when a section names the database with a pattern that has a literal
+	 * character. `[db: *]` applies its rules everywhere but lists no database,
+	 * so an `unlisted block` still needs a section of its own. An empty section
+	 * lists a database with no rules.
+	 */
+	isListed(database: string): boolean {
+		return this.sections.some(section => section.listing.some(p => p.test(database)));
 	}
 
 	matchesDatabase(database: string): boolean {
@@ -245,7 +290,7 @@ export class RuleSet {
 	}
 
 	private defaultRule(column: ColumnName): Rule | undefined {
-		if (METADATA_SCHEMAS.has(column.schema.toLowerCase())) return undefined;
+		if (isMetadataSchema(column.schema)) return undefined;
 		const section = this.sections.find(s => s.defaultHide && s.databases.some(p => p.test(column.database)));
 		if (!section || this.isAllowed(column)) return undefined;
 		return { action: 'hide', schema: '*', object: '*', column: '*', source: section.defaultHide!, isDefault: true };

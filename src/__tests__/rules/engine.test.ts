@@ -846,3 +846,66 @@ describe('probeQuery', () => {
 		expect(probeQuery('(SELECT 1 AS a)', 0, 1)).toBeUndefined();
 	});
 });
+
+/** A COUNT(*) over a table: the plan reads the object but no column of it. */
+function countPlan(database: string, schema = 'dbo', table = 'T'): string {
+	return `<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements>
+		<StmtSimple StatementType="SELECT"><QueryPlan><RelOp PhysicalOp="Stream Aggregate" LogicalOp="Aggregate">
+			<OutputList><ColumnReference Column="Expr1001" /></OutputList>
+			<StreamAggregate><DefinedValues><DefinedValue><ColumnReference Column="Expr1001" /><ScalarOperator><Aggregate AggType="countstar" Distinct="false" /></ScalarOperator></DefinedValue></DefinedValues>
+				<RelOp PhysicalOp="Index Scan" LogicalOp="Index Scan"><OutputList /><IndexScan><Object Database="[${database}]" Schema="[${schema}]" Table="[${table}]" Index="[PK_T]" /></IndexScan></RelOp>
+			</StreamAggregate>
+		</RelOp></QueryPlan></StmtSimple>
+	</Statements></Batch></BatchSequence></ShowPlanXML>`;
+}
+
+describe('unlisted block', () => {
+	const LISTED = `unlisted block\n[db: *]\nblock dbo.*.*Password\n[db: ${DB}]\n`;
+
+	it('refuses a query whose current database has no section of its own, before compiling it', async () => {
+		const { connection, executed, plans } = mockConnection({ plan: () => countPlan('Other'), current: 'Other' });
+		await expect(run(protection(LISTED), connection, 'SELECT COUNT(*) FROM dbo.T')).rejects.toThrow(/no \[db: \.\.\.\] section names the database Other/);
+		expect(plans).toEqual([]);
+		expect(executed).toEqual([]);
+	});
+
+	it('refuses a three-part name into an unlisted database, also when no column is read', async () => {
+		const { connection, executed } = mockConnection({ plan: () => countPlan('Other') });
+		await expect(run(protection(LISTED), connection, 'SELECT COUNT(*) FROM Other.dbo.T')).rejects.toThrow(/database Other/);
+		expect(executed).toEqual([]);
+	});
+
+	it('refuses with --pi-out too', async () => {
+		const { connection, executed } = mockConnection({ plan: () => countPlan('Other'), current: 'Other' });
+		await expect(run(protection(LISTED), connection, 'SELECT COUNT(*) FROM dbo.T', true)).rejects.toThrow(/database Other/);
+		expect(executed).toEqual([]);
+	});
+
+	it('runs a query on a database that an empty section lists', async () => {
+		const { connection } = mockConnection({
+			plan: () => countPlan(DB),
+			describe: [{ name: 'n' }],
+			columns: ['n'],
+			rows: [[42]],
+		});
+		const result = await run(protection(LISTED), connection, 'SELECT COUNT(*) AS n FROM dbo.T');
+		expect(result.rows).toEqual([[42]]);
+	});
+
+	it('lets catalog views reach an unlisted database such as master', async () => {
+		const { connection } = mockConnection({
+			plan: () => countPlan('master', 'sys', 'sysdbreg'),
+			describe: [{ name: 'n' }],
+			columns: ['n'],
+			rows: [[5]],
+		});
+		const result = await run(protection(LISTED), connection, 'SELECT COUNT(*) AS n FROM sys.databases');
+		expect(result.rows).toEqual([[5]]);
+	});
+
+	it('runs the rules on a server where no section matches any database', async () => {
+		const { connection, executed } = mockConnection({ plan: () => countPlan('Other'), current: 'Other', databases: ['Other'] });
+		await expect(run(protection('unlisted block\n[db: Billing]\n'), connection, 'SELECT COUNT(*) FROM dbo.T')).rejects.toThrow(/database Other/);
+		expect(executed).toEqual([]);
+	});
+});

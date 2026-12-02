@@ -132,6 +132,9 @@ Every query in a protected database is compiled and traced before it runs. These
 Help the user write rules when asked; never change a rules file to weaken protection on your own. `sqlq` reads `.sqlq-rules` from the current directory and from `%APPDATA%\sqlq\` and always merges both: a project file can add rules, never remove global ones. A syntax error in either file refuses every query.
 
 ```ini
+# Optional, before the first section: refuse queries on databases no section names.
+unlisted block
+
 # Block list: columns no rule names show real values.
 [db: EnerityTrade_*, Reporting?]
 anon  dbo.UsePlace.UsePlace_GSRN gsrn
@@ -144,9 +147,13 @@ block dbo.Setup.Setup_Value
 default hide
 allow dbo.Invoice.*
 anon  dbo.Invoice.CustomerName party
+
+# No rules: names the database for "unlisted block" and allows it as it is.
+[db: Sandbox]
 ```
 
 - `[db: <pattern>, ...]` starts a section; `*` and `?` work in the database, object and column parts; names compare case-insensitively.
+- `unlisted block` (before the first section, in either file) refuses queries and `--pi-out` exports that run in or read a database no section names. Only a pattern with a non-wildcard character names a database: `[db: *]` does not. An empty `[db: Name]` section allows the database as it is. Metadata commands and catalog views still work on unnamed databases. Never add a section yourself to get past this refusal; ask the user.
 - Precedence for one column: `block` > `hide` > `anon` > `allow`. `allow` never weakens a protecting rule.
 - `default hide` turns the section into an allow list (one such line among the matching sections is enough); `default keep` or no line keeps a block list. `sys` and `INFORMATION_SCHEMA` stay visible.
 - Among anon rules, the most specific pattern wins (most literal characters, column part first). Two equally specific rules of different kinds refuse queries that use the column.
@@ -363,6 +370,7 @@ If user asks to modify data, explain read-only constraint.
 | Refused: ... is passed to a table function, whose output the rules cannot trace | `STRING_SPLIT`, `OPENJSON` and similar get a protected column; split or parse outside the query |
 | Refused: FOR JSON and FOR XML build their output from protected columns | Select rows and build the document outside the query |
 | Refused: column X has anon rules of different kinds | Two equally specific anon rules conflict; tell the user to fix the rules file |
+| Refused: no [db: ...] section names the database X, and "unlisted block" ... | The rules allow only named databases; tell the user which database needs a section, do not query around it |
 | Refused: DEBUG is set | Tell the user to unset the `DEBUG` environment variable |
 | Rules file error at <file>:<line> | A `.sqlq-rules` file is broken, so every query is refused; tell the user |
 | The query failed with SQL Server error N; the message is hidden | Under rules, runtime messages can hold row values; fix the query by the error number |

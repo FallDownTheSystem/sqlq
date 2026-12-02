@@ -11,6 +11,7 @@ import { lineage, parsePlan, type Lineage, type Plan, type PlanColumn } from './
 import {
 	columnText,
 	describeRule,
+	isMetadataSchema,
 	loadRules,
 	ruleLabel,
 	RuleSet,
@@ -230,6 +231,8 @@ export class Protection {
 				['Unset the DEBUG environment variable'],
 			);
 		}
+		const unlisted = this.rules.unlistedBlock();
+		if (unlisted) this.checkListed(await this.currentDatabase(connection), unlisted);
 
 		let text = sanitized;
 		if (this.rules.hasAnon()) text = await this.translateLiterals(connection, sanitized, scrubber);
@@ -241,6 +244,11 @@ export class Protection {
 			this.currentDatabase(connection),
 		]);
 
+		if (unlisted) {
+			for (const object of plan.objects) {
+				if (!isMetadataSchema(object.schema ?? 'dbo')) this.checkListed(object.database ?? current, unlisted);
+			}
+		}
 		for (const reference of plan.references) {
 			const rule = this.ruleFor(reference, current);
 			if (rule?.action === 'block') {
@@ -261,6 +269,19 @@ export class Protection {
 		}
 		if (options.raw) return rowSet;
 		return this.applyActions(rowSet, actions, scrubber.translated);
+	}
+
+	/**
+	 * Under `unlisted block`, every database a query runs in or reads must have
+	 * a section of its own, so a database nobody wrote rules for is never read
+	 * by accident. Catalog views are exempt, as they hold no row data.
+	 */
+	private checkListed(database: string, source: string): void {
+		if (this.rules.isListed(database)) return;
+		throw new ProtectionError(
+			`Refused: no [db: ...] section names the database ${database}, and "unlisted block" (${source}) refuses unlisted databases`,
+			[`Ask the user to add a [db: ${database}] section to a rules file; a section with no rules allows the whole database`],
+		);
 	}
 
 	/**
@@ -345,6 +366,7 @@ export class Protection {
 	 * ownership chain can still reach the others, so then the rules always run.
 	 */
 	private async active(connection: EngineConnection): Promise<boolean> {
+		if (this.rules.unlistedBlock()) return true;
 		const catalog = await this.databaseCatalog(connection);
 		return !catalog.complete || catalog.all.some(name => this.rules.matchesDatabase(name));
 	}

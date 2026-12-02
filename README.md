@@ -217,6 +217,9 @@ A rules file keeps personal data out of query results: `sqlq` hides, replaces or
 `sqlq` reads `.sqlq-rules` from the current directory and from the global folder (`%APPDATA%\sqlq\.sqlq-rules` on Windows, `~/.config/sqlq/.sqlq-rules` elsewhere). When both exist, both apply: a project file adds rules and cannot switch off the global ones. `sqlq config` lists the files it read.
 
 ```ini
+# Optional, before the first section: refuse queries on a database that no section names.
+unlisted block
+
 # Every matching section applies; for one column, block > hide > anon > allow.
 [db: EnerityTrade_*, Reporting?]
 anon  dbo.UsePlace.UsePlace_GSRN gsrn
@@ -229,11 +232,15 @@ block dbo.Setup.Setup_Value
 default hide
 allow dbo.Invoice.*
 anon  dbo.Invoice.CustomerName party
+
+# No rules: lists the database for "unlisted block" and shows every column.
+[db: Sandbox]
 ```
 
 - `[db: <pattern>, ...]` starts a section. `*` matches any characters and `?` one. A section applies to every column whose own database matches, also when a query reaches another database with a three-part name or through a view.
 - `<rule> <schema>.<object>.<column> [kind]`: the object and column parts also accept `*` and `?`. Names compare case-insensitively.
 - `default hide` makes the section an allow list: a column that no rule names is hidden. Without it (or with `default keep`), a column that no rule names is shown, so the section is a block list. When several sections match a database, one `default hide` is enough.
+- `unlisted block`, on its own line before the first section, refuses every query that runs in or reads a database no section names. A section names a database only with a pattern that has a character other than `*` and `?`: `[db: *]` applies its rules to every database but names none, so each database still needs a section of its own. A section with no rules names a database and protects nothing in it, which allows it as it is. `unlisted keep` (the default) leaves unnamed databases open. When either file has `unlisted block`, it applies; the other file cannot turn it off. Catalog views (`sys`, `INFORMATION_SCHEMA`) stay readable, and the metadata commands (`describe`, `find`, `tables`, ...) still work on unnamed databases, because they show no row data.
 - `#` starts a comment.
 
 | Rule | Effect |
@@ -309,7 +316,7 @@ The terminal shows only the path, the row count and the column names, and no err
 
 ### Fail closed
 
-When any database on the server matches a section, every query runs through the rules. A login without `VIEW ANY DATABASE` cannot see every database, so for it the rules always run. Anything that stops a check refuses the query instead of running it unchecked:
+When any database on the server matches a section, or a rules file has `unlisted block`, every query runs through the rules. A login without `VIEW ANY DATABASE` cannot see every database, so for it the rules always run. Anything that stops a check refuses the query instead of running it unchecked:
 
 - an error in either rules file (every query and every annotation is refused until it is fixed)
 - a query plan that cannot be compiled or read
