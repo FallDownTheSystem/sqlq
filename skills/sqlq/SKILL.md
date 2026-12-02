@@ -111,6 +111,49 @@ Personal data of customers' end users must never reach you. When a `.sqlq-rules`
 - **Refusals are final.** `Refused: ...` names the column and the rule. `FOR JSON` and `FOR XML` over protected columns are refused. Rewrite the query; do not try to rebuild a value another way. A refusal that mentions the query plan or the result description means `sqlq` could not check the rules (missing `SHOWPLAN` permission, a temporary table, a rules file error): tell the user, do not retry variants.
 - **One statement.** A `;` inside the query, `SELECT ... INTO`, `OPENQUERY`, four-part linked-server names, `sys.dm_exec_*` and `sys.fn_*` are refused.
 
+### Write queries that pass the rules
+
+Every query in a protected database is compiled and traced before it runs. These habits keep it from being refused and keep the output useful:
+
+1. Run `sqlq describe <table>` first and read the labels.
+2. List the columns you need. Use `SELECT *` only on a table with no `[blocked]` column.
+3. Never name a `[blocked]` column anywhere: not in `SELECT`, `WHERE`, `JOIN`, `ORDER BY`, `GROUP BY` or a subquery.
+4. Select `[anon]` columns plainly, or through `MIN`, `MAX`, `ISNULL`, `COALESCE`, `GROUP BY` or `UNION`, to get readable fakes. Expect a token (`anon:...`) for `LEFT`, `SUBSTRING`, `CONCAT`, `UPPER`, `+`, `SUM`, `STRING_AGG` or a `CASE` that tests the value, and for a `CASE` that puts a constant beside the column (`CASE WHEN ... THEN 'x' ELSE col END`). Do the formatting outside the query.
+5. Measure protected columns with `COUNT(col)`, `LEN(col)`, `DATALENGTH(col)` or `col IS NULL` on the plain column: these stay real. Around a computed value (`LEN(LTRIM(col))`, `COUNT(CASE WHEN col LIKE ...)`) they give a token.
+6. Filter by a fake only with `=`, `<>` or `IN (...)` against its own `[anon]` column, and use each fake once. Do not compare the same literal with another column, do not repeat a numeric fake elsewhere in the query, and do not select the literal itself. When you filter by a fake, leave out unprotected columns that may hold the same value (a free-text column, a copy of the code): a row whose kept output contains the real value refuses the query.
+7. Use `[hidden]` columns freely in `WHERE`, `JOIN` and `ORDER BY`, never in the select list or in an expression you select: such an output column is removed.
+8. Query base tables and plain views. Temporary tables, table variables, user functions that are not inlined, multi-statement table functions, and `STRING_SPLIT` or `OPENJSON` over a protected column are refused.
+9. Return rows, not documents: `FOR JSON` and `FOR XML` over protected columns are refused.
+10. Keep `UNION` branches and computed columns simple. If a column cannot be traced, query each branch on its own.
+11. After a refusal, read the message, fix the named cause once, and stop. Never try variants to get around a rule, and never rebuild a real value from tokens, counts or filters. The rules stop values from being shown; probing for them is exactly what you must not do.
+
+### The rules files
+
+Help the user write rules when asked; never change a rules file to weaken protection on your own. `sqlq` reads `.sqlq-rules` from the current directory and from `%APPDATA%\sqlq\` and always merges both: a project file can add rules, never remove global ones. A syntax error in either file refuses every query.
+
+```ini
+# Block list: columns no rule names show real values.
+[db: EnerityTrade_*, Reporting?]
+anon  dbo.UsePlace.UsePlace_GSRN gsrn
+anon  dbo.Customer.*Name party
+hide  dbo.Customer.Notes
+block dbo.Setup.Setup_Value
+
+# Allow list: columns no rule names are hidden.
+[db: Billing]
+default hide
+allow dbo.Invoice.*
+anon  dbo.Invoice.CustomerName party
+```
+
+- `[db: <pattern>, ...]` starts a section; `*` and `?` work in the database, object and column parts; names compare case-insensitively.
+- Precedence for one column: `block` > `hide` > `anon` > `allow`. `allow` never weakens a protecting rule.
+- `default hide` turns the section into an allow list (one such line among the matching sections is enough); `default keep` or no line keeps a block list. `sys` and `INFORMATION_SCHEMA` stay visible.
+- Among anon rules, the most specific pattern wins (most literal characters, column part first). Two equally specific rules of different kinds refuse queries that use the column.
+- Kinds: `code`, `gsrn`, `hetu`, `ytunnus`, `phone`, `postal`, `ip`, `name`, `company`, `party`, `email`, `login`, `street`, `city`, `geo`, `text`.
+- Use `block` for credentials and for values a filter could confirm by guessing.
+- Check a change with `sqlq config` (lists the files read) and `sqlq describe` on an affected table (shows the labels).
+
 ### Real values for a person: `--pi-out`
 
 When the user needs the real values (for example an export they will send on), write them to a file you never read:
@@ -315,6 +358,12 @@ If user asks to modify data, explain read-only constraint.
 | Refused: the server cannot describe the query result | Temporary tables and dynamic results cannot be checked; query the base tables |
 | Refused: the query calls the user function / table function ... | The plan does not show what the function reads; query its tables directly |
 | Refused: ... is compared with an anon column and is also used elsewhere / with another column | Use a fake only in one comparison with its own anon column |
+| Refused: output column "X" returns a value that literal translation put into the query | A kept column holds the real value of a fake you filtered by; drop that column or the literal from the select list |
+| Refused: one literal is compared with anon columns of two kinds | Use separate literals for each column |
+| Refused: ... is passed to a table function, whose output the rules cannot trace | `STRING_SPLIT`, `OPENJSON` and similar get a protected column; split or parse outside the query |
+| Refused: FOR JSON and FOR XML build their output from protected columns | Select rows and build the document outside the query |
+| Refused: column X has anon rules of different kinds | Two equally specific anon rules conflict; tell the user to fix the rules file |
+| Refused: DEBUG is set | Tell the user to unset the `DEBUG` environment variable |
 | Rules file error at <file>:<line> | A `.sqlq-rules` file is broken, so every query is refused; tell the user |
 | The query failed with SQL Server error N; the message is hidden | Under rules, runtime messages can hold row values; fix the query by the error number |
 | The --pi-out file name must contain ".pi." | Use a name like `export.pi.csv` |
