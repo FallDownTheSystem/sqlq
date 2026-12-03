@@ -1,5 +1,6 @@
 import { GetIndexesTool } from '../../tools/get-indexes.js';
 import { ConnectionManager } from '../../connection-manager.js';
+import { Protection } from '../../rules/engine.js';
 
 const mockQueryWithParams = jest.fn();
 const mockConnect = jest.fn().mockResolvedValue(undefined);
@@ -44,7 +45,7 @@ describe('GetIndexesTool', () => {
 				],
 			});
 
-		const tool = new GetIndexesTool(new ConnectionManager({} as any));
+		const tool = new GetIndexesTool(new ConnectionManager({} as any), Protection.none());
 		const result = await tool.execute({ table_name: 'Orders' });
 
 		const [, params] = mockQueryWithParams.mock.calls[1];
@@ -53,5 +54,24 @@ describe('GetIndexesTool', () => {
 			expect.objectContaining({ index_name: 'PK_Orders', is_primary_key: true, key_columns: ['Id'], included_columns: [] }),
 			expect.objectContaining({ index_name: 'IX_Orders_Customer', key_columns: ['CustomerId', 'OrderDate DESC'], included_columns: ['Total'] }),
 		]);
+	});
+
+	it('should label protected key and included columns', async () => {
+		mockQueryWithParams
+			.mockResolvedValueOnce({ recordset: [{ object_id: 42, schema_name: 'sales', object_name: 'Orders', type_code: 'U' }] })
+			.mockResolvedValueOnce({
+				recordset: [
+					{ ...base, index_id: 2, index_name: 'IX_Email', index_type: 'NONCLUSTERED', column_name: 'Email', is_descending_key: true },
+					{ ...base, index_id: 2, index_name: 'IX_Email', index_type: 'NONCLUSTERED', column_name: 'Notes', is_included_column: true },
+				],
+			});
+		const labels: Record<string, string> = { Email: '[anon:email]', Notes: '[hidden]' };
+		const rules = { annotator: async () => (_schema: string, _object: string, column: string) => labels[column] };
+
+		const tool = new GetIndexesTool(new ConnectionManager({} as any), rules as unknown as Protection);
+		const [index] = await tool.execute({ table_name: 'Orders' });
+
+		expect(index!.key_columns).toEqual(['Email [anon:email] DESC']);
+		expect(index!.included_columns).toEqual(['Notes [hidden]']);
 	});
 });

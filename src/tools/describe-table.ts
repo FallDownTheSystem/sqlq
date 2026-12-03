@@ -129,7 +129,8 @@ export class DescribeTableTool extends BaseTool {
 			ORDER BY c.column_id
 		`;
 
-		const rows = await this.executeSafeQueryWithParams<ColumnRow>(query, [{ name: 'objectId', value: object.object_id }], ref.database);
+		const rows = await this.catalogQuery<ColumnRow>(query, [{ name: 'objectId', value: object.object_id }], ref.database);
+		const annotate = await this.annotator(ref.database);
 
 		return rows.map(row => ({
 			table_schema: row.table_schema,
@@ -146,6 +147,7 @@ export class DescribeTableTool extends BaseTool {
 			references: row.referenced_table
 				? `${row.referenced_schema}.${row.referenced_table}.${row.referenced_column}`
 				: null,
+			protection: annotate?.(row.table_schema, row.table_name, row.column_name) ?? null,
 		}));
 	}
 }

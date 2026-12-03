@@ -138,7 +138,8 @@ export class FindObjectsTool extends BaseTool {
 		}
 
 		const query = `${branches.join(' UNION ALL ')} ORDER BY is_column, match_rank, schema_name, object_name, column_name`;
-		const rows = await this.executeSafeQueryWithParams<MatchRow>(query, queryParams, database);
+		const rows = await this.catalogQuery<MatchRow>(query, queryParams, database);
+		const annotate = rows.some(row => row.column_name) ? await this.annotator(database) : undefined;
 
 		return rows.map(row => ({
 			schema: row.schema_name,
@@ -146,6 +147,7 @@ export class FindObjectsTool extends BaseTool {
 			object_type: objectTypeOf(row.type_code),
 			column_name: row.column_name,
 			data_type: row.type_name,
+			protection: row.column_name ? annotate?.(row.schema_name, row.object_name, row.column_name) ?? null : null,
 		}));
 	}
 

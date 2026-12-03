@@ -1,6 +1,7 @@
 import { DescribeTableTool, formatColumnType } from '../../tools/describe-table.js';
 import { ConnectionManager } from '../../connection-manager.js';
 import { NotFoundError, ValidationError } from '../../errors.js';
+import { Protection } from '../../rules/engine.js';
 
 const mockQueryWithParams = jest.fn();
 const mockConnect = jest.fn().mockResolvedValue(undefined);
@@ -63,7 +64,7 @@ describe('DescribeTableTool', () => {
 		jest.clearAllMocks();
 		mockQueryWithParams.mockReset();
 		const mockManager = new ConnectionManager({} as any);
-		tool = new DescribeTableTool(mockManager);
+		tool = new DescribeTableTool(mockManager, Protection.none());
 	});
 
 	it('should have correct name', () => {
@@ -107,6 +108,16 @@ describe('DescribeTableTool', () => {
 			expect.objectContaining({ column_name: 'Id', data_type: 'int', is_identity: true, primary_key_ordinal: 1, references: null }),
 			expect.objectContaining({ column_name: 'CustomerId', primary_key_ordinal: null, references: 'sales.Customers.Id' }),
 		]);
+	});
+
+	it('should label the columns that data-protection rules cover', async () => {
+		respond([ordersTable], [idColumn, customerColumn]);
+		const rules = { annotator: async () => (_schema: string, _object: string, column: string) => (column === 'CustomerId' ? '[anon:code]' : undefined) };
+		const annotated = new DescribeTableTool(new ConnectionManager({} as any), rules as unknown as Protection);
+
+		const result = await annotated.execute({ table_name: 'Orders' });
+
+		expect(result.map(c => [c.column_name, c.protection])).toEqual([['Id', null], ['CustomerId', '[anon:code]']]);
 	});
 
 	it('should list the qualified alternatives when the name exists in several schemas', async () => {

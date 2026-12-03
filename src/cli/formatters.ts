@@ -1,4 +1,6 @@
-import { table, heading, field, divider, outputPlain, outputTable, type OutputMode } from './output.js';
+import { table, heading, field, divider, outputJson, outputPlain, outputTable, type OutputMode } from './output.js';
+import type { PiExport } from '../rules/pi-out.js';
+import { withLabel } from '../rules/rules.js';
 import type {
 	TableInfo,
 	ColumnInfo,
@@ -134,6 +136,7 @@ export function formatDescribe(data: ColumnInfo[], mode: OutputMode): void {
 			if (c.computed_definition) flags.push(`AS ${c.computed_definition}`);
 			if (c.column_default) flags.push(`DEFAULT ${c.column_default}`);
 			if (c.references) flags.push(`-> ${c.references}`);
+			if (c.protection) flags.push(c.protection);
 			const nullability = c.is_nullable ? 'NULL' : 'NOT NULL';
 			outputPlain([c.column_name, c.data_type, nullability, ...(flags.length ? [flags.join(' ')] : [])].join('\t'));
 		}
@@ -141,6 +144,7 @@ export function formatDescribe(data: ColumnInfo[], mode: OutputMode): void {
 	}
 
 	heading(qualifiedName(data[0]!.table_schema, data[0]!.table_name));
+	const anyProtected = data.some(c => c.protection);
 	const rows = data.map(c => [
 		String(c.ordinal_position),
 		c.column_name,
@@ -149,8 +153,9 @@ export function formatDescribe(data: ColumnInfo[], mode: OutputMode): void {
 		keyFlags(c, compositeKey).join(' '),
 		c.computed_definition ? `AS ${c.computed_definition}` : c.column_default ?? '',
 		c.references ?? '',
+		...(anyProtected ? [c.protection ?? ''] : []),
 	]);
-	outputTable(table(['#', 'Column', 'Type', 'Nullable', 'Key', 'Default / Computed', 'References'], rows));
+	outputTable(table(['#', 'Column', 'Type', 'Nullable', 'Key', 'Default / Computed', 'References', ...(anyProtected ? ['Protection'] : [])], rows));
 }
 
 export function formatFind(data: FindMatch[], mode: OutputMode): void {
@@ -164,7 +169,7 @@ export function formatFind(data: FindMatch[], mode: OutputMode): void {
 		for (const m of data) {
 			const name = qualifiedName(m.schema, m.object_name);
 			if (m.column_name) {
-				outputPlain(`${name}.${m.column_name}\tcolumn (${m.object_type})\t${m.data_type ?? ''}`);
+				outputPlain(`${name}.${m.column_name}\tcolumn (${m.object_type})\t${m.data_type ?? ''}${m.protection ? `\t${m.protection}` : ''}`);
 			} else {
 				outputPlain(`${name}\t${m.object_type}`);
 			}
@@ -172,8 +177,9 @@ export function formatFind(data: FindMatch[], mode: OutputMode): void {
 		return;
 	}
 
-	const rows = data.map(m => [m.schema, m.object_name, m.object_type, m.column_name ?? '', m.data_type ?? '']);
-	outputTable(table(['Schema', 'Object', 'Type', 'Column', 'Column Type'], rows));
+	const anyProtected = data.some(m => m.protection);
+	const rows = data.map(m => [m.schema, m.object_name, m.object_type, m.column_name ?? '', m.data_type ?? '', ...(anyProtected ? [m.protection ?? ''] : [])]);
+	outputTable(table(['Schema', 'Object', 'Type', 'Column', 'Column Type', ...(anyProtected ? ['Protection'] : [])], rows));
 }
 
 function indexKind(i: IndexInfo): string {
@@ -238,6 +244,24 @@ export function formatRoutines(data: RoutineInfo[], mode: OutputMode): void {
 	outputTable(table(['Schema', 'Name', 'Type', 'Modified'], rows));
 }
 
+/** Only the path, the row count and the column names: the file's values never reach the terminal. */
+export function formatPiExport(data: PiExport, mode: OutputMode): void {
+	if (mode === 'json') {
+		outputJson({ path: data.path, rowCount: data.rowCount, columns: data.columns });
+		return;
+	}
+	if (mode === 'plain') {
+		outputPlain(`path: ${data.path}`);
+		outputPlain(`rows: ${data.rowCount}`);
+		outputPlain(`columns: ${data.columns.join(', ')}`);
+		return;
+	}
+	heading('Real values written (do not open: the file holds personal data)');
+	field('Path', data.path);
+	field('Rows', String(data.rowCount));
+	field('Columns', data.columns.join(', '));
+}
+
 export function formatQuery(data: QueryResult, mode: OutputMode): void {
 	if (data.rows.length === 0) {
 		if (mode === 'plain') { outputPlain('No rows returned.'); }
@@ -267,7 +291,7 @@ export function formatForeignKeys(data: ForeignKeyInfo[], mode: OutputMode): voi
 
 	if (mode === 'plain') {
 		for (const fk of data) {
-			outputPlain(`${fk.constraint_name}\t${fk.table_schema}.${fk.table_name}.${fk.column_name}\t->\t${fk.referenced_table_schema}.${fk.referenced_table_name}.${fk.referenced_column_name}`);
+			outputPlain(`${fk.constraint_name}\t${fk.table_schema}.${fk.table_name}.${withLabel(fk.column_name, fk.protection)}\t->\t${fk.referenced_table_schema}.${fk.referenced_table_name}.${withLabel(fk.referenced_column_name, fk.referenced_protection)}`);
 		}
 		return;
 	}
@@ -275,9 +299,9 @@ export function formatForeignKeys(data: ForeignKeyInfo[], mode: OutputMode): voi
 	const rows = data.map(fk => [
 		fk.constraint_name,
 		`${fk.table_schema}.${fk.table_name}`,
-		fk.column_name,
+		withLabel(fk.column_name, fk.protection),
 		`${fk.referenced_table_schema}.${fk.referenced_table_name}`,
-		fk.referenced_column_name,
+		withLabel(fk.referenced_column_name, fk.referenced_protection),
 	]);
 	outputTable(table(['Constraint', 'Table', 'Column', 'References', 'Ref Column'], rows));
 }
@@ -309,11 +333,12 @@ export function formatTableStats(data: TableStats[], mode: OutputMode): void {
 
 	if (mode === 'plain') {
 		for (const s of data) {
-			outputPlain(`${s.table_schema}.${s.table_name}\t${s.row_count}\t${s.total_size_kb}KB`);
+			outputPlain(`${s.table_schema}.${s.table_name}\t${s.row_count}\t${s.total_size_kb}KB${s.protection ? `\t${s.protection}` : ''}`);
 		}
 		return;
 	}
 
+	const anyProtected = data.some(s => s.protection);
 	const rows = data.map(s => [
 		s.table_schema,
 		s.table_name,
@@ -321,6 +346,7 @@ export function formatTableStats(data: TableStats[], mode: OutputMode): void {
 		`${s.data_size_kb} KB`,
 		`${s.index_size_kb} KB`,
 		`${s.total_size_kb} KB`,
+		...(anyProtected ? [s.protection ?? ''] : []),
 	]);
-	outputTable(table(['Schema', 'Table', 'Rows', 'Data Size', 'Index Size', 'Total Size'], rows));
+	outputTable(table(['Schema', 'Table', 'Rows', 'Data Size', 'Index Size', 'Total Size', ...(anyProtected ? ['Protected Columns'] : [])], rows));
 }

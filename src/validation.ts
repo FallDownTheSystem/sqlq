@@ -159,7 +159,8 @@ export class ParameterValidator {
     return qualified ?? option;
   }
 
-  private static splitQualifiedName(input: string): string[] {
+  /** Splits a dotted name into its parts, honouring [..] and ".." quoting with doubled closing characters. */
+  static splitQualifiedName(input: string): string[] {
     const parts: string[] = [];
     let current = '';
     let i = 0;
