@@ -157,7 +157,7 @@ anon  dbo.Invoice.CustomerName party
 - Precedence for one column: `block` > `hide` > `anon` > `allow`. `allow` never weakens a protecting rule.
 - `default hide` turns the section into an allow list (one such line among the matching sections is enough); `default keep` or no line keeps a block list. `sys` and `INFORMATION_SCHEMA` stay visible.
 - Among anon rules, the most specific pattern wins (most literal characters, column part first). Two equally specific rules of different kinds refuse queries that use the column.
-- Kinds: `code`, `gsrn`, `hetu`, `ytunnus`, `phone`, `postal`, `ip`, `name`, `company`, `party`, `email`, `login`, `street`, `city`, `geo`, `text`.
+- Kinds: `code`, `gsrn`, `hetu`, `ytunnus`, `phone`, `postal`, `ip`, `name`, `first`, `last`, `company`, `party`, `email`, `login`, `street`, `city`, `geo`, `text`.
 - Use `block` for credentials and for values a filter could confirm by guessing.
 - Check a change with `sqlq config` (lists the files read) and `sqlq describe` on an affected table (shows the labels).
 

@@ -7,6 +7,8 @@ export const RULES_FILE_NAME = '.sqlq-rules';
 
 export const ANON_KINDS = [
 	'name',
+	'first',
+	'last',
 	'company',
 	'party',
 	'email',

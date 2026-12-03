@@ -36,7 +36,7 @@ export function isReversible(kind: AnonKind): boolean {
 }
 
 /** Dictionary kinds whose map namespace is the kind itself. */
-const DICTIONARY_KINDS = new Set<AnonKind>(['name', 'company', 'street', 'city', 'geo']);
+const DICTIONARY_KINDS = new Set<AnonKind>(['name', 'first', 'last', 'company', 'street', 'city', 'geo']);
 
 interface Format {
 	accepts(value: string): boolean;
@@ -194,12 +194,14 @@ export class Anonymizer {
 
 		switch (kind) {
 			case 'name': return this.name(value.trim(), value.trim());
+			case 'first': return this.word('first', FIRST_NAMES, value.trim(), value.trim());
+			case 'last': return this.word('last', LAST_NAMES, value.trim(), value.trim());
 			case 'company': return this.company(value.trim(), value.trim());
 			case 'party': return this.isCompany(value) ? this.company(value.trim(), value.trim()) : this.name(value.trim(), value.trim());
 			case 'email': return this.email(value.trim().toLowerCase(), value);
 			case 'login': return this.login(value.trim().toLowerCase(), value);
 			case 'street': return this.street(value.trim(), value);
-			case 'city': return this.city(value.trim(), value);
+			case 'city': return this.word('city', MUNICIPALITIES, value.trim(), value);
 			case 'geo': return this.geo(value);
 			case 'text': return this.text(value);
 			default: return this.reversible(kind, value, false);
@@ -549,10 +551,11 @@ export class Anonymizer {
 		});
 	}
 
-	private city(norm: string, real: string): string {
-		return this.dictionary('city', norm, real, (attempt, suffix) => {
-			const [index] = this.pick('city', norm, attempt, MUNICIPALITIES.length);
-			return `${MUNICIPALITIES[index!]}${suffix ? ` ${suffix}` : ''}`;
+	/** One word from one list: a first name, a last name or a municipality. */
+	private word(namespace: 'first' | 'last' | 'city', list: readonly string[], norm: string, real: string): string {
+		return this.dictionary(namespace, norm, real, (attempt, suffix) => {
+			const [index] = this.pick(namespace, norm, attempt, list.length);
+			return `${list[index!]}${suffix ? ` ${suffix}` : ''}`;
 		});
 	}
 

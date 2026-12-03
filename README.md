@@ -266,6 +266,8 @@ In a `default hide` section, `allow` on a view column shows that column although
 | `postal` | First 2 digits kept, last 3 fake |
 | `ip` | Fake address in the same family (IPv4 or IPv6); a `/n` prefix length is kept |
 | `name` | Fake Finnish first and last name |
+| `first` | Fake Finnish first name alone, for a column that holds only the first name |
+| `last` | Fake Finnish last name alone, for a column that holds only the last name |
 | `company` | Fake company name with the same legal form (Oy, Oyj, Ab, Ky, Ry, Tmi, ...) |
 | `party` | `company` when the value has a legal form, otherwise `name` |
 | `email` | `<first>.<last>@example.invalid` |

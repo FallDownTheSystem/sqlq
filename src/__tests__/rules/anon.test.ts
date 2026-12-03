@@ -267,6 +267,18 @@ describe('consistency', () => {
 		expect(LAST_NAMES).toContain(last);
 	});
 
+	it('should fake a first name or a last name alone, consistently, and reveal it', async () => {
+		const { anon, map } = anonymizer();
+		const first = await fakeOf(anon, map, 'first', ' Maija ') as string;
+		const last = await fakeOf(anon, map, 'last', 'Meikäläinen') as string;
+		expect(FIRST_NAMES).toContain(first);
+		expect(LAST_NAMES).toContain(last);
+		expect(await fakeOf(anon, map, 'first', 'Maija')).toBe(first);
+		expect(anon.reveal('first', first, false)).toBe('Maija');
+		expect(anon.reveal('last', last, false)).toBe('Meikäläinen');
+		expect(anon.reveal('last', first, false)).toBeUndefined();
+	});
+
 	it('should fake known patterns inside text with their own kinds', async () => {
 		const { anon, map } = anonymizer();
 		const gsrn = await fakeOf(anon, map, 'gsrn', GSRN) as string;
