@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.19](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.18...v6.1.19) (2026-12-06)
+
+
+### Dependencies
+
+* **deps-dev:** bump cross-spawn ([#44](https://github.com/FallDownTheSystem/sqlq/issues/44)) ([d008709](https://github.com/FallDownTheSystem/sqlq/commit/d008709b6a629245fe2783e4931374540a502dd1))
+
 ## [6.1.18](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.17...v6.1.18) (2026-12-01)
 
 
