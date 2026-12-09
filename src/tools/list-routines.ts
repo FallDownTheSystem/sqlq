@@ -52,7 +52,7 @@ export class ListRoutinesTool extends BaseTool {
 
 		query += ' ORDER BY s.name, o.name';
 
-		const rows = await this.executeSafeQueryWithParams<{ routine_schema: string; routine_name: string; type_code: string; modify_date: Date }>(
+		const rows = await this.catalogQuery<{ routine_schema: string; routine_name: string; type_code: string; modify_date: Date }>(
 			query,
 			queryParams,
 			database,

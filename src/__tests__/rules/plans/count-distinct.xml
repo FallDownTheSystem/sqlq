@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-16"?>
+<!-- SELECT COUNT(DISTINCT UsePlace_GSRN) AS places FROM dbo.UsePlace -->
+<ShowPlanXML Version="1.564" Build="16.0.4135.4" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+  <BatchSequence>
+    <Batch>
+      <Statements>
+        <StmtSimple StatementText="SELECT TOP 1000 COUNT(DISTINCT UsePlace_GSRN) AS places FROM dbo.UsePlace" StatementId="1" StatementType="SELECT">
+          <QueryPlan>
+            <RelOp NodeId="0" PhysicalOp="Compute Scalar" LogicalOp="Compute Scalar">
+              <OutputList>
+                <ColumnReference Column="Expr1001" />
+              </OutputList>
+              <ComputeScalar>
+                <DefinedValues>
+                  <DefinedValue>
+                    <ColumnReference Column="Expr1001" />
+                    <ScalarOperator ScalarString="CONVERT_IMPLICIT(int,[Expr1004],0)">
+                      <Convert DataType="int" Style="0" Implicit="true">
+                        <ScalarOperator>
+                          <Identifier>
+                            <ColumnReference Column="Expr1004" />
+                          </Identifier>
+                        </ScalarOperator>
+                      </Convert>
+                    </ScalarOperator>
+                  </DefinedValue>
+                </DefinedValues>
+                <RelOp NodeId="1" PhysicalOp="Top" LogicalOp="Top">
+                  <OutputList>
+                    <ColumnReference Column="Expr1004" />
+                  </OutputList>
+                  <Top RowCount="false" IsPercent="false" WithTies="false">
+                    <TopExpression>
+                      <ScalarOperator ScalarString="(1000)"><Const ConstValue="(1000)" /></ScalarOperator>
+                    </TopExpression>
+                    <RelOp NodeId="2" PhysicalOp="Stream Aggregate" LogicalOp="Aggregate">
+                      <OutputList>
+                        <ColumnReference Column="Expr1004" />
+                      </OutputList>
+                      <StreamAggregate>
+                        <DefinedValues>
+                          <DefinedValue>
+                            <ColumnReference Column="Expr1004" />
+                            <ScalarOperator ScalarString="COUNT([EnerityTrade_Prod].[dbo].[UsePlace].[UsePlace_GSRN])">
+                              <Aggregate AggType="COUNT_BIG" Distinct="true">
+                                <ScalarOperator>
+                                  <Identifier>
+                                    <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" />
+                                  </Identifier>
+                                </ScalarOperator>
+                              </Aggregate>
+                            </ScalarOperator>
+                          </DefinedValue>
+                        </DefinedValues>
+                        <RelOp NodeId="3" PhysicalOp="Sort" LogicalOp="Distinct Sort">
+                          <OutputList>
+                            <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" />
+                          </OutputList>
+                          <Sort Distinct="true">
+                            <OrderBy>
+                              <OrderByColumn Ascending="true">
+                                <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" />
+                              </OrderByColumn>
+                            </OrderBy>
+                            <RelOp NodeId="4" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan">
+                              <OutputList>
+                                <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" />
+                              </OutputList>
+                              <IndexScan Ordered="false" ForcedIndex="false" NoExpandHint="false">
+                                <DefinedValues>
+                                  <DefinedValue><ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" /></DefinedValue>
+                                </DefinedValues>
+                                <Object Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Index="[PK_UsePlace]" IndexKind="Clustered" />
+                              </IndexScan>
+                            </RelOp>
+                          </Sort>
+                        </RelOp>
+                      </StreamAggregate>
+                    </RelOp>
+                  </Top>
+                </RelOp>
+              </ComputeScalar>
+            </RelOp>
+          </QueryPlan>
+        </StmtSimple>
+      </Statements>
+    </Batch>
+  </BatchSequence>
+</ShowPlanXML>
