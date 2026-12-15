@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.24](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.23...v6.1.24) (2026-12-15)
+
+
+### Dependencies
+
+* **deps:** bump tedious ([#54](https://github.com/FallDownTheSystem/sqlq/issues/54)) ([0dc167f](https://github.com/FallDownTheSystem/sqlq/commit/0dc167f8b7f24689c22324d7affdcc5700de50ca))
+
 ## [6.1.23](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.22...v6.1.23) (2026-12-15)
 
 
