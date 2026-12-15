@@ -53,6 +53,6 @@ export class ListViewsTool extends BaseTool {
 
 		query += ' ORDER BY TABLE_SCHEMA, TABLE_NAME';
 
-		return await this.executeSafeQueryWithParams<ViewInfo>(query, queryParams, database);
+		return await this.catalogQuery<ViewInfo>(query, queryParams, database);
 	}
 }

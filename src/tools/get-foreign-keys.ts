@@ -64,6 +64,12 @@ export class GetForeignKeysTool extends BaseTool {
 
 		query += ' ORDER BY table_schema, table_name, constraint_name, fkc.constraint_column_id';
 
-		return await this.executeSafeQueryWithParams<ForeignKeyInfo>(query, queryParams, database);
+		const rows = await this.catalogQuery<Omit<ForeignKeyInfo, 'protection' | 'referenced_protection'>>(query, queryParams, database);
+		const annotate = rows.length > 0 ? await this.annotator(database) : undefined;
+		return rows.map(row => ({
+			...row,
+			protection: annotate?.(row.table_schema, row.table_name, row.column_name) ?? null,
+			referenced_protection: annotate?.(row.referenced_table_schema, row.referenced_table_name, row.referenced_column_name) ?? null,
+		}));
 	}
 }

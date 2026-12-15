@@ -1,3 +1,5 @@
+import { multipartNames, significantTokens, tokenize } from './sql-tokens.js';
+
 export class QueryValidator {
   private static readonly ALLOWED_STATEMENTS = [
     'SELECT',
@@ -19,12 +21,50 @@ export class QueryValidator {
     'EXECUTE',
     'OPENROWSET',
     'OPENDATASOURCE',
+    'OPENQUERY',
     'BULK',
+    // SELECT ... INTO creates a table, so it is a write.
+    'INTO',
     'MERGE',
     'GRANT',
     'REVOKE',
     'DENY',
+    // A batch can hold a second statement without a semicolon; these are the
+    // ones that change the session or the server.
+    'SET',
+    'USE',
+    'DECLARE',
+    'DBCC',
+    'KILL',
+    'SHUTDOWN',
+    'BACKUP',
+    'RESTORE',
+    'RECONFIGURE',
+    'WAITFOR',
+    'CHECKPOINT',
+    'BEGIN',
+    'COMMIT',
+    'ROLLBACK',
   ];
+
+  /**
+   * System objects that return other sessions' query text (which holds the
+   * real values literal translation puts in), or real column values outside
+   * any table: statistics histograms, full-text keywords, extended-event data.
+   * These are matched after the sys schema, so a user object with the same
+   * name in another schema stays usable.
+   */
+  private static readonly FORBIDDEN_SYS_OBJECTS = [
+    /^dm_exec_/,
+    /^fn_/,
+    /^query_store_/,
+    /^dm_db_stats_histogram$/,
+    /^dm_fts_/,
+    /^dm_xe_/,
+  ];
+
+  /** Compatibility views resolve without the sys schema, so they are matched by name alone. */
+  private static readonly FORBIDDEN_NAMES = [/^syscacheobjects$/];
 
   private static readonly FORBIDDEN_PREFIXES = [
     'SP_',
@@ -50,10 +90,15 @@ export class QueryValidator {
       };
     }
 
-    // Check for forbidden keywords (whole-word match to avoid false positives like create_date)
+    // Check for forbidden keywords (whole-word match to avoid false positives like create_date).
+    // String literals are left out: a keyword in quoted text ('move into') is data.
+    const withoutStrings = tokenize(query.trim())
+      .map(token => (token.type === 'string' ? "''" : token.text))
+      .join('')
+      .toUpperCase();
     for (const forbidden of this.FORBIDDEN_KEYWORDS) {
       const pattern = new RegExp(`\\b${forbidden}\\b`);
-      if (pattern.test(normalizedQuery)) {
+      if (pattern.test(withoutStrings)) {
         return {
           isValid: false,
           error: `Forbidden keyword detected: ${forbidden}`
@@ -73,10 +118,48 @@ export class QueryValidator {
 
     // Additional security checks
     if (this.containsSqlInjectionPatterns(normalizedQuery)) {
-      return { 
-        isValid: false, 
-        error: 'Potential SQL injection pattern detected' 
+      return {
+        isValid: false,
+        error: 'Potential SQL injection pattern detected'
       };
+    }
+
+    return this.validateStructure(query);
+  }
+
+  /**
+   * Checks that need the query's tokens rather than its text: a semicolon
+   * outside literals ends the statement, so only one trailing semicolon is
+   * allowed; a four-part name reaches a linked server; and some system
+   * objects expose query text or column values outside the
+   * data-protection rules (FORBIDDEN_SYS_OBJECTS).
+   */
+  private static validateStructure(query: string): { isValid: boolean; error?: string } {
+    const tokens = significantTokens(tokenize(query));
+
+    const semicolon = tokens.findIndex(token => token.text === ';');
+    if (semicolon !== -1 && tokens.slice(semicolon + 1).length > 0) {
+      return { isValid: false, error: 'Only one statement is allowed: remove the ";" inside the query' };
+    }
+
+    for (const parts of multipartNames(tokens)) {
+      if (parts.length >= 4) {
+        return { isValid: false, error: 'Four-part (linked server) names are not allowed' };
+      }
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]!.toLowerCase();
+        const afterSys = i > 0 && parts[i - 1]!.toLowerCase() === 'sys';
+        if (this.FORBIDDEN_NAMES.some(pattern => pattern.test(part))
+          || (afterSys && this.FORBIDDEN_SYS_OBJECTS.some(pattern => pattern.test(part)))) {
+          return { isValid: false, error: `Forbidden system object: ${afterSys ? 'sys.' : ''}${parts[i]}` };
+        }
+      }
+    }
+
+    for (let i = 1; i < tokens.length; i++) {
+      if (tokens[i]!.text.toLowerCase().startsWith('fn_') && tokens[i - 1]!.text === ':' && tokens[i - 2]?.text === ':') {
+        return { isValid: false, error: `Forbidden system object: ::${tokens[i]!.text}` };
+      }
     }
 
     return { isValid: true };
