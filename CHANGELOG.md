@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.23](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.22...v6.1.23) (2026-12-15)
+
+
+### Dependencies
+
+* **deps-dev:** bump eslint ([#52](https://github.com/FallDownTheSystem/sqlq/issues/52)) ([a1788ef](https://github.com/FallDownTheSystem/sqlq/commit/a1788ef96cda37dd55412f5c5901e001b2bc9dd0))
+
 ## [6.1.22](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.21...v6.1.22) (2026-12-14)
 
 
