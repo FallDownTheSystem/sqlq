@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.27](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.26...v6.1.27) (2026-12-18)
+
+
+### Dependencies
+
+* **deps-dev:** bump semver ([#60](https://github.com/FallDownTheSystem/sqlq/issues/60)) ([f1ef7e8](https://github.com/FallDownTheSystem/sqlq/commit/f1ef7e80211e59e32874dccb6e7aa9b403636e11))
+
 ## [6.1.26](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.25...v6.1.26) (2026-12-18)
 
 
