@@ -1,6 +1,7 @@
 import { BaseTool } from './base.js';
 import { IndexInfo } from '../types.js';
 import { ParameterValidator } from '../validation.js';
+import { withLabel } from '../rules/rules.js';
 
 interface IndexColumnRow {
 	table_schema: string;
@@ -75,7 +76,10 @@ export class GetIndexesTool extends BaseTool {
 			ORDER BY i.is_primary_key DESC, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id
 		`;
 
-		const rows = await this.executeSafeQueryWithParams<IndexColumnRow>(query, [{ name: 'objectId', value: object.object_id }], ref.database);
+		const rows = await this.catalogQuery<IndexColumnRow>(query, [{ name: 'objectId', value: object.object_id }], ref.database);
+
+		const annotate = await this.annotator(ref.database);
+		const label = (row: IndexColumnRow) => withLabel(row.column_name, annotate?.(row.table_schema, row.table_name, row.column_name));
 
 		const indexes = new Map<number, IndexInfo>();
 		for (const row of rows) {
@@ -97,9 +101,9 @@ export class GetIndexesTool extends BaseTool {
 			}
 
 			if (row.is_included_column) {
-				index.included_columns.push(row.column_name);
+				index.included_columns.push(label(row));
 			} else {
-				index.key_columns.push(row.is_descending_key ? `${row.column_name} DESC` : row.column_name);
+				index.key_columns.push(row.is_descending_key ? `${label(row)} DESC` : label(row));
 			}
 		}
 

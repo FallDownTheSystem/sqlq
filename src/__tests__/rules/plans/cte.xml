@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-16"?>
+<!-- WITH c AS (SELECT UsePlace_GSRN AS g, UsePlace_Id FROM dbo.UsePlace) SELECT g FROM c WHERE UsePlace_Id > 5 -->
+<ShowPlanXML Version="1.564" Build="16.0.4135.4" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+  <BatchSequence>
+    <Batch>
+      <Statements>
+        <StmtSimple StatementText="WITH c AS (SELECT UsePlace_GSRN AS g, UsePlace_Id FROM dbo.UsePlace) SELECT g FROM c WHERE UsePlace_Id &gt; 5" StatementId="1" StatementType="SELECT">
+          <QueryPlan>
+            <RelOp NodeId="0" PhysicalOp="Clustered Index Seek" LogicalOp="Clustered Index Seek">
+              <OutputList>
+                <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" />
+              </OutputList>
+              <IndexScan Ordered="true" ScanDirection="FORWARD" ForcedIndex="false" NoExpandHint="false">
+                <DefinedValues>
+                  <DefinedValue><ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_GSRN" /></DefinedValue>
+                </DefinedValues>
+                <Object Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Index="[PK_UsePlace]" IndexKind="Clustered" />
+                <SeekPredicates>
+                  <SeekPredicateNew>
+                    <SeekKeys>
+                      <StartRange ScanType="GT">
+                        <RangeColumns>
+                          <ColumnReference Database="[EnerityTrade_Prod]" Schema="[dbo]" Table="[UsePlace]" Column="UsePlace_Id" />
+                        </RangeColumns>
+                        <RangeExpressions>
+                          <ScalarOperator ScalarString="(5)"><Const ConstValue="(5)" /></ScalarOperator>
+                        </RangeExpressions>
+                      </StartRange>
+                    </SeekKeys>
+                  </SeekPredicateNew>
+                </SeekPredicates>
+              </IndexScan>
+            </RelOp>
+          </QueryPlan>
+        </StmtSimple>
+      </Statements>
+    </Batch>
+  </BatchSequence>
+</ShowPlanXML>

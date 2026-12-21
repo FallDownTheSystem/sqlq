@@ -10,6 +10,17 @@ export class SqlqError extends Error {
   }
 }
 
+/**
+ * A refusal by the data-protection rules. Its message names the column and the
+ * rule, never a row value.
+ */
+export class ProtectionError extends SqlqError {
+  constructor(message: string, suggestions?: string[]) {
+    super(message, 'PROTECTION_ERROR', undefined, suggestions);
+    this.name = 'ProtectionError';
+  }
+}
+
 export class NotFoundError extends SqlqError {
   constructor(message: string, suggestions: string[]) {
     super(message, 'NOT_FOUND', undefined, suggestions);

@@ -107,6 +107,38 @@ describe('QueryValidator', () => {
 			expect(result.isValid).toBe(false);
 			expect(result.error).toBe('Potential SQL injection pattern detected');
 		});
+
+		it('should refuse a second statement that the SELECT pattern misses', () => {
+			for (const query of ['SELECT 1; WITH x AS (SELECT 1) SELECT * FROM x', 'SELECT 1 ; SHOW TABLES', 'SELECT 1;DESCRIBE t']) {
+				const result = QueryValidator.validateQuery(query);
+				expect(result.isValid).toBe(false);
+			}
+			expect(QueryValidator.validateQuery('SELECT 1; WITH x AS (SELECT 2) SELECT 3 FROM x').error).toBeDefined();
+		});
+
+		it('should allow one trailing semicolon and semicolons inside literals and identifiers', () => {
+			expect(QueryValidator.validateQuery('SELECT 1;')).toEqual({ isValid: true });
+			expect(QueryValidator.validateQuery("SELECT 'a;b' AS [x;y]")).toEqual({ isValid: true });
+		});
+
+		it('should refuse OPENQUERY and four-part linked-server names', () => {
+			expect(QueryValidator.validateQuery("SELECT * FROM OPENQUERY(srv, 'SELECT 1')").error).toContain('OPENQUERY');
+			expect(QueryValidator.validateQuery('SELECT * FROM srv.db.dbo.t').error).toContain('Four-part');
+			expect(QueryValidator.validateQuery('SELECT * FROM [srv].[db]..[t]').error).toContain('Four-part');
+			expect(QueryValidator.validateQuery('SELECT * FROM db.dbo.t')).toEqual({ isValid: true });
+		});
+
+		it('should refuse the execution DMVs and sys.fn_* functions', () => {
+			expect(QueryValidator.validateQuery('SELECT * FROM sys.dm_exec_requests').error).toContain('sys.dm_exec_requests');
+			expect(QueryValidator.validateQuery('SELECT * FROM [sys].[dm_exec_query_stats]').error).toContain('Forbidden system object');
+			expect(QueryValidator.validateQuery('SELECT * FROM master.sys.fn_get_audit_file(1, 2, 3)').error).toContain('Forbidden system object');
+			expect(QueryValidator.validateQuery('SELECT * FROM ::fn_dblog(NULL, NULL)').error).toContain('Forbidden system object');
+			expect(QueryValidator.validateQuery('SELECT * FROM sys.dm_db_index_usage_stats')).toEqual({ isValid: true });
+		});
+
+		it('should refuse SELECT ... INTO, which creates a table', () => {
+			expect(QueryValidator.validateQuery('SELECT * INTO dbo.Copy FROM dbo.Users').error).toContain('INTO');
+		});
 	});
 
 	describe('sanitizeQuery', () => {
@@ -170,6 +202,29 @@ describe('QueryValidator', () => {
 		it('should not modify UNION queries that already have TOP', () => {
 			const query = 'SELECT TOP 5 a FROM t1 UNION SELECT TOP 5 a FROM t2';
 			expect(QueryValidator.addRowLimit(query, 100)).toBe(query);
+		});
+	});
+
+	describe('second statements and value-bearing system objects', () => {
+		it.each([
+			'SELECT 1 SET CONTEXT_INFO 0x01',
+			'SELECT 1 USE master',
+			'SELECT 1 DECLARE @x int',
+			'SELECT 1 WAITFOR DELAY \'00:00:05\'',
+			'SELECT range_high_key FROM sys.dm_db_stats_histogram(1, 2)',
+			'SELECT * FROM sys.query_store_query_text',
+			'SELECT sql FROM syscacheobjects',
+			'SELECT * FROM master.sys.dm_xe_session_targets',
+		])('should refuse %s', query => {
+			expect(QueryValidator.validateQuery(query).isValid).toBe(false);
+		});
+
+		it('should allow a keyword inside a string literal', () => {
+			expect(QueryValidator.validateQuery("SELECT Body FROM Notes WHERE Body LIKE '%move into%'").isValid).toBe(true);
+		});
+
+		it('should allow user objects whose names only look like system ones', () => {
+			expect(QueryValidator.validateQuery('SELECT dbo.fn_FullName(Id) FROM dbo.query_store_copy').isValid).toBe(true);
 		});
 	});
 });

@@ -38,7 +38,7 @@ export class GetDefinitionTool extends BaseTool {
 		const ref = ParameterValidator.parseObjectName(params.object_name, params);
 		const object = await this.resolveObject(ref, ['view', 'procedure', 'scalar function', 'table function', 'trigger'], 'definition');
 
-		const rows = await this.executeSafeQueryWithParams<{ definition: string | null }>(
+		const rows = await this.catalogQuery<{ definition: string | null }>(
 			'SELECT OBJECT_DEFINITION(@objectId) AS definition',
 			[{ name: 'objectId', value: object.object_id }],
 			ref.database,

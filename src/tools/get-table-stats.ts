@@ -1,6 +1,7 @@
 import { BaseTool } from './base.js';
 import { TableStats, QueryParam } from '../types.js';
 import { ParameterValidator } from '../validation.js';
+import { withLabel } from '../rules/rules.js';
 
 export class GetTableStatsTool extends BaseTool {
 	getName(): string {
@@ -70,6 +71,27 @@ export class GetTableStatsTool extends BaseTool {
 			ORDER BY table_schema, table_name
 		`;
 
-		return await this.executeSafeQueryWithParams<TableStats>(query, queryParams, database);
+		const rows = await this.catalogQuery<Omit<TableStats, 'protection'>>(query, queryParams, database);
+		const annotate = rows.length > 0 ? await this.annotator(database) : undefined;
+		if (!annotate) return rows.map(row => ({ ...row, protection: null }));
+
+		// Unlimited: the row limit for results would cut the column list short and drop labels.
+		const columns = await this.catalogQuery<{ table_schema: string; table_name: string; column_name: string }>(`
+			SELECT s.name AS table_schema, t.name AS table_name, c.name AS column_name
+			FROM sys.tables t
+			INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
+			INNER JOIN sys.columns c ON c.object_id = t.object_id
+			WHERE t.is_ms_shipped = 0
+			ORDER BY s.name, t.name, c.column_id
+		`, [], database, { unlimited: true });
+
+		const labels = new Map<string, string[]>();
+		for (const column of columns) {
+			const rule = annotate(column.table_schema, column.table_name, column.column_name);
+			if (!rule) continue;
+			const key = `${column.table_schema}.${column.table_name}`;
+			labels.set(key, [...(labels.get(key) ?? []), withLabel(column.column_name, rule)]);
+		}
+		return rows.map(row => ({ ...row, protection: labels.get(`${row.table_schema}.${row.table_name}`)?.join(', ') ?? null }));
 	}
 }
