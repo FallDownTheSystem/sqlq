@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.28](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.27...v6.1.28) (2026-12-21)
+
+
+### Dependencies
+
+* bump mssql to 12.8.9 ([#62](https://github.com/FallDownTheSystem/sqlq/issues/62)) ([e700055](https://github.com/FallDownTheSystem/sqlq/commit/e70005538ada39c367337fd0957cb7a0aa362d71))
+
 ## [6.1.27](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.26...v6.1.27) (2026-12-18)
 
 
