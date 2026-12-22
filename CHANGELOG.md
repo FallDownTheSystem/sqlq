@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.29](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.28...v6.1.29) (2026-12-22)
+
+
+### Dependencies
+
+* **deps:** bump @azure/msal-node ([#65](https://github.com/FallDownTheSystem/sqlq/issues/65)) ([7a9eacf](https://github.com/FallDownTheSystem/sqlq/commit/7a9eacf4f50bc959deb2bea5ebbbf00889ea6fc8))
+
 ## [6.1.28](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.27...v6.1.28) (2026-12-21)
 
 
