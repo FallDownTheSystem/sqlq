@@ -46,7 +46,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@azure/msal-node": "^7.2.4",
+    "@azure/msal-node": "^7.2.5",
     "@napi-rs/keyring": "^2.1.3",
     "cli-table3": "^0.6.5",
     "commander": "^15.1.0",
