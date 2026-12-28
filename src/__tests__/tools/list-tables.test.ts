@@ -1,5 +1,6 @@
 import { ListTablesTool } from '../../tools/list-tables.js';
 import { ConnectionManager } from '../../connection-manager.js';
+import { Protection } from '../../rules/engine.js';
 
 const mockQueryWithParams = jest.fn().mockResolvedValue({ recordset: [] });
 const mockConnect = jest.fn().mockResolvedValue(undefined);
@@ -21,7 +22,7 @@ describe('ListTablesTool', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		const mockManager = new ConnectionManager({} as any);
-		tool = new ListTablesTool(mockManager);
+		tool = new ListTablesTool(mockManager, Protection.none());
 	});
 
 	it('should have correct name and description', () => {

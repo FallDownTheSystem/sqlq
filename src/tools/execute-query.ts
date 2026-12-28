@@ -2,6 +2,8 @@ import { BaseTool } from './base.js';
 import { QueryResult } from '../types.js';
 import { ParameterValidator } from '../validation.js';
 import { ErrorHandler } from '../errors.js';
+import { writePiFile, type PiExport } from '../rules/pi-out.js';
+import type { RowSet } from '../connection.js';
 
 export class ExecuteQueryTool extends BaseTool {
 	getName(): string {
@@ -35,36 +37,44 @@ export class ExecuteQueryTool extends BaseTool {
 		};
 	}
 
-	async execute(params: { query: string; limit?: number; database?: string }): Promise<QueryResult> {
+	/** Validates the parameters and runs the query through the data-protection rules. */
+	private async run(params: { query: string; limit?: number; database?: string }, raw: boolean): Promise<RowSet> {
 		const database = params.database ? ParameterValidator.validateDatabaseName(params.database) : undefined;
-		const validatedParams = ParameterValidator.validateQueryParameters(params);
-		const { query, limit } = validatedParams;
-		const maxRows = limit;
+		const { query, limit } = ParameterValidator.validateQueryParameters(params);
+		const connection = await this.connectionManager.getConnection(database);
+		await connection.connect();
+		return this.protection.run(connection, query, { maxRows: limit, raw });
+	}
 
+	async execute(params: { query: string; limit?: number; database?: string }): Promise<QueryResult> {
 		const startTime = Date.now();
 
 		try {
-			const connection = await this.connectionManager.getConnection(database);
-			await connection.connect();
-
-			const result = await this.executeQuery(query, maxRows, database);
-			const executionTime = Date.now() - startTime;
-
-			const columns = result.length > 0 ? Object.keys(result[0]) : [];
-
-			const rows = result.map(row => columns.map(col => row[col]));
-
+			const result = await this.run(params, false);
 			return {
-				columns,
-				rows,
-				rowCount: result.length,
-				executionTime,
+				columns: result.columns,
+				rows: result.rows,
+				rowCount: result.rows.length,
+				executionTime: Date.now() - startTime,
 			};
 		} catch (error) {
-			const executionTime = Date.now() - startTime;
 			const handled = ErrorHandler.handleSqlServerError(error);
-			handled.message = `${handled.message} (execution time: ${executionTime}ms)`;
+			handled.message = `${handled.message} (execution time: ${Date.now() - startTime}ms)`;
 			throw handled;
+		}
+	}
+
+	/**
+	 * Writes the real values of a query to a `.pi.` file: hide and anon do not
+	 * apply, block does. The rows stay inside this method, and the result
+	 * holds only the path, the row count and the column names.
+	 */
+	async exportRaw(params: { query: string; limit?: number; database?: string; path: string; force: boolean }): Promise<PiExport> {
+		try {
+			const result = await this.run(params, true);
+			return writePiFile(params.path, result.columns, result.rows, { force: params.force });
+		} catch (error) {
+			throw ErrorHandler.handleSqlServerError(error);
 		}
 	}
 }

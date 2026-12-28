@@ -39,6 +39,6 @@ export class ListDatabasesTool extends BaseTool {
 			ORDER BY name
 		`;
 
-		return await this.executeSafeQuery<DatabaseInfo>(query, undefined, database);
+		return await this.catalogQuery<DatabaseInfo>(query, [], database);
 	}
 }

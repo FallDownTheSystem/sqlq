@@ -1,6 +1,7 @@
 import { GetDefinitionTool } from '../../tools/get-definition.js';
 import { ConnectionManager } from '../../connection-manager.js';
 import { NotFoundError } from '../../errors.js';
+import { Protection } from '../../rules/engine.js';
 
 const mockQueryWithParams = jest.fn();
 const mockConnect = jest.fn().mockResolvedValue(undefined);
@@ -24,7 +25,7 @@ describe('GetDefinitionTool', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		mockQueryWithParams.mockReset();
-		tool = new GetDefinitionTool(new ConnectionManager({} as any));
+		tool = new GetDefinitionTool(new ConnectionManager({} as any), Protection.none());
 	});
 
 	it('should return the trimmed source of the resolved object', async () => {

@@ -10,6 +10,11 @@ import {
 import { SqlqError } from './errors.js';
 import { ConnectionConfig, QueryParam } from './types.js';
 
+export interface RowSet {
+  columns: string[];
+  rows: unknown[][];
+}
+
 export class SqlServerConnection {
   private static readonly TRANSIENT_ERRORS = new Set([
     'ETIMEOUT', 'ECONNCLOSED', 'ECONNRESET', 'ESOCKET', 'ECONNREFUSED'
@@ -180,6 +185,77 @@ export class SqlServerConnection {
         }
       }
       return request.query(queryText);
+    });
+  }
+
+  /**
+   * Rows as arrays, in column order, with the column names from the result
+   * metadata. Unlike row objects this keeps duplicate column names and still
+   * reports the columns when no row comes back.
+   */
+  async queryRows(queryText: string): Promise<RowSet> {
+    if (!this.pool) {
+      throw new Error('Database connection not established');
+    }
+
+    return this.withRetry(async () => {
+      const request = this.pool!.request();
+      request.arrayRowMode = true;
+      const result = await request.query(queryText) as sql.IResult<unknown> & { columns?: Array<Array<{ name: string }>> };
+      const columns = (result.columns?.[0] ?? []).map(column => column.name);
+      // mssql returns a FOR JSON / FOR XML result as one joined value in an object row.
+      const rows = ((result.recordset ?? []) as unknown[]).map(row => (Array.isArray(row) ? row : Object.values(row as object)));
+      return { columns, rows };
+    });
+  }
+
+  /**
+   * Compiles the query with SET SHOWPLAN_XML ON and returns the estimated plan;
+   * nothing executes. The setting is per session, so the three batches run
+   * on one pinned connection inside a transaction that is always rolled back.
+   * If the setting cannot be switched off again the pool is closed, because a
+   * pooled connection left in showplan mode would answer the next query with
+   * a plan instead of rows.
+   */
+  async showPlan(queryText: string): Promise<string> {
+    if (!this.pool) {
+      throw new Error('Database connection not established');
+    }
+
+    return this.withRetry(async () => {
+      const transaction = new sql.Transaction(this.pool!);
+      await transaction.begin();
+      let planOn = false;
+      let planOff = false;
+      try {
+        await new sql.Request(transaction).batch('SET SHOWPLAN_XML ON');
+        planOn = true;
+        // The compile error is the one to report; a failure to switch the
+        // setting off afterwards must not replace it.
+        let failure: unknown;
+        let xml: unknown;
+        try {
+          const result = await new sql.Request(transaction).batch(queryText);
+          const row = result.recordset?.[0] as Record<string, unknown> | undefined;
+          xml = row ? Object.values(row)[0] : undefined;
+          if (typeof xml !== 'string') failure = new Error('The server returned no query plan');
+        } catch (error) {
+          failure = error;
+        }
+        try {
+          await new sql.Request(transaction).batch('SET SHOWPLAN_XML OFF');
+          planOff = true;
+        } catch (error) {
+          failure ??= error;
+        }
+        if (failure !== undefined) throw failure;
+        return xml as string;
+      } finally {
+        await transaction.rollback().catch(() => undefined);
+        if (planOn && !planOff) {
+          await this.disconnect().catch(() => undefined);
+        }
+      }
     });
   }
 

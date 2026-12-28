@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createRequire } from 'module';
+import { dirname, join } from 'path';
 import { Command } from 'commander';
 import { ConnectionConfigSchema } from './types.js';
 import { ConnectionManager } from './connection-manager.js';
@@ -15,6 +16,9 @@ import {
 } from './environment.js';
 import { keychainAccount, readKeychainPassword } from './keychain.js';
 import { entraCacheFile, entraLogin } from './entra.js';
+import { Protection } from './rules/engine.js';
+import { keychainKeyStore } from './rules/anon/keys.js';
+import { FAKE_MAP_FILE_NAME } from './rules/anon/map.js';
 import { settingsHelp } from './cli/settings-help.js';
 import { registerAuthCommands } from './cli/auth.js';
 import {
@@ -97,7 +101,22 @@ function describeFile(file: SettingsFile): string {
 	return file.exists ? file.path : `${file.path} (not found)`;
 }
 
-function initializeTools(cm: ConnectionManager, maxRows: number): Map<string, BaseTool> {
+function loadProtection(): Protection {
+	const globalDir = dirname(globalConfigFile());
+	return Protection.load({
+		cwd: process.cwd(),
+		globalDir,
+		keyStore: keychainKeyStore,
+		mapPath: join(globalDir, FAKE_MAP_FILE_NAME),
+	});
+}
+
+function describeRules(protection: Protection): string {
+	if (protection.error) return `error: ${protection.error.message}`;
+	return protection.files.length > 0 ? protection.files.join('; ') : '(none)';
+}
+
+function initializeTools(cm: ConnectionManager, protection: Protection, maxRows: number): Map<string, BaseTool> {
 	const tools = new Map<string, BaseTool>();
 	const toolClasses = [
 		TestConnectionTool,
@@ -116,7 +135,7 @@ function initializeTools(cm: ConnectionManager, maxRows: number): Map<string, Ba
 	];
 
 	for (const ToolClass of toolClasses) {
-		const tool = new ToolClass(cm, maxRows);
+		const tool = new ToolClass(cm, protection, maxRows);
 		tools.set(tool.getName(), tool);
 	}
 
@@ -270,6 +289,7 @@ async function main(): Promise<void> {
 				connectionTimeout: rawConfig.connectionTimeout,
 				requestTimeout: rawConfig.requestTimeout,
 				maxRows: rawConfig.maxRows,
+				rules: describeRules(loadProtection()),
 			};
 
 			const connStr = buildConnectionString(rawConfig);
@@ -429,7 +449,7 @@ async function main(): Promise<void> {
 		}
 
 		connectionManager = new ConnectionManager(config);
-		const tools = initializeTools(connectionManager, config.maxRows);
+		const tools = initializeTools(connectionManager, loadProtection(), config.maxRows);
 		const mode = getOutputMode(opts);
 
 		context = {

@@ -1,5 +1,6 @@
 import { GetForeignKeysTool } from '../../tools/get-foreign-keys.js';
 import { ConnectionManager } from '../../connection-manager.js';
+import { Protection } from '../../rules/engine.js';
 
 const mockQueryWithParams = jest.fn();
 const mockConnect = jest.fn().mockResolvedValue(undefined);
@@ -22,7 +23,7 @@ describe('GetForeignKeysTool', () => {
 		jest.clearAllMocks();
 		mockQueryWithParams.mockReset();
 		mockQueryWithParams.mockResolvedValue({ recordset: [] });
-		tool = new GetForeignKeysTool(new ConnectionManager({} as any));
+		tool = new GetForeignKeysTool(new ConnectionManager({} as any), Protection.none());
 	});
 
 	it('should return keys in both directions for a resolved table', async () => {

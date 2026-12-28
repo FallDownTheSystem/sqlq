@@ -36,7 +36,7 @@ export class GetServerInfoTool extends BaseTool {
 				SERVERPROPERTY('EngineEdition') as engine_edition
 		`;
 
-		const result = await this.executeSafeQuery<ServerInfo>(query, undefined, database);
+		const result = await this.catalogQuery<ServerInfo>(query, [], database);
 		return result[0];
 	}
 }
