@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.31](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.30...v6.1.31) (2026-12-30)
+
+
+### Dependencies
+
+* **deps-dev:** bump ts-jest ([#69](https://github.com/FallDownTheSystem/sqlq/issues/69)) ([6df5484](https://github.com/FallDownTheSystem/sqlq/commit/6df5484971f47215fc204e27ba88d26506875bef))
+
 ## [6.1.30](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.29...v6.1.30) (2026-12-25)
 
 
