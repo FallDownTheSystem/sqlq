@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.32](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.31...v6.1.32) (2027-01-01)
+
+
+### Dependencies
+
+* **deps-dev:** bump the npm-minor-and-patch group with 2 updates ([#71](https://github.com/FallDownTheSystem/sqlq/issues/71)) ([b819597](https://github.com/FallDownTheSystem/sqlq/commit/b8195970f7538ba986de997bf8a1ee2f358b7815))
+
 ## [6.1.31](https://github.com/FallDownTheSystem/sqlq/compare/v6.1.30...v6.1.31) (2026-12-30)
 
 
